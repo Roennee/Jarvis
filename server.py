@@ -48,9 +48,10 @@ HOSTS = {urlsplit(x).netloc for x in ORIGINS}
 CSRF = secrets.token_urlsafe(32)
 MODEL_LOCK = threading.Lock()
 CALENDAR_LOCK = threading.Lock()
+VOICE_REVIEW_LOCK = threading.Lock()
 JOBS = queue.Queue()
 ZURICH = ZoneInfo('Europe/Zurich')
-VERSION = '0.9.1'
+VERSION = '0.9.3'
 CATALOG_LOCK = threading.Lock()
 AUDIO_LOCK = threading.Lock()
 BEES_ROOT = Path(os.environ.get('JARVIS_BEES_DIR', str(Path.home()/'trading-experiment'))).resolve()
@@ -118,7 +119,12 @@ def init():
         c.execute("CREATE TABLE IF NOT EXISTS speech_samples(recording_id TEXT PRIMARY KEY,original TEXT DEFAULT '',corrected TEXT DEFAULT '',own_voice INTEGER DEFAULT 0,words TEXT DEFAULT '',duration REAL DEFAULT 0,created TEXT DEFAULT CURRENT_TIMESTAMP)")
         if 'preprocessed' not in {r[1] for r in c.execute('PRAGMA table_info(recordings)')}:
             c.execute('ALTER TABLE recordings ADD COLUMN preprocessed INTEGER DEFAULT 0')
+        c.execute('CREATE TABLE IF NOT EXISTS calendar_writes(recording_id TEXT PRIMARY KEY,provider TEXT NOT NULL,request_id TEXT NOT NULL,payload TEXT NOT NULL,result TEXT)')
         c.execute('PRAGMA user_version=12')
+        stale=[r[0] for r in c.execute("SELECT id FROM recordings WHERE mode IN ('assistant','silent') AND status IN ('saved','interrupted','error')")]
+        for rid in stale:
+            c.execute("UPDATE recordings SET transcript='',status='interrupted',error='Temporäre Aufnahme gelöscht; bitte erneut sprechen.' WHERE id=?",(rid,))
+            for suffix in ('','.clean.wav'): (DATA/'recordings'/(rid+suffix)).unlink(missing_ok=True)
 
 
 def rows(sql, args=()):
@@ -212,8 +218,14 @@ def piper_ready():
     return importlib.util.find_spec('piper') is not None and path.is_file() and Path(str(path)+'.json').is_file()
 
 
+def active_speech_profile(mode=None):
+    profile=profile_for_mode(settings()['speech_profile'],mode)
+    if mode=='silent' and profile=='base' and speech_ready(ROOT,'swiss'): return 'swiss'
+    return profile
+
+
 def stt_ready(mode=None):
-    return importlib.util.find_spec('faster_whisper') is not None and speech_ready(ROOT,profile_for_mode(settings()['speech_profile'],mode))
+    return importlib.util.find_spec('faster_whisper') is not None and speech_ready(ROOT,active_speech_profile(mode))
 
 
 def status():
@@ -387,9 +399,9 @@ def commit_voice(c, decision, rid):
             (summary,decision.get('title') or 'Sprachnotiz',category,json.dumps(analysis,ensure_ascii=False),rid))
         result['note_id']=cur.lastrowid
     if decision['action']=='calendar':
-        eid=uuid.uuid4().hex
-        c.execute('INSERT INTO events VALUES(?,?,?,?,?,?)',(eid,decision.get('title') or 'Termin',decision['start'],decision['end'],'Jarvis Sprache','Dauer: 30 Minuten (Standard)' if decision.get('default_duration') else 'Aus Spracheingabe'))
-        result['event_id']=eid
+        external=decision['external_event']
+        c.execute('INSERT OR REPLACE INTO events VALUES(?,?,?,?,?,?)',tuple(external[k] for k in ('id','title','start','end','source','details')))
+        result.update(event_id=external['id'],calendar_provider=external['provider'],external_id=external['external_id'])
     result['task_ids']=[]
     for task in decision.get('tasks',[]):
         body=task['body']+(' · Verantwortlich: '+task['owner'] if task.get('owner') else '')+(' · Terminhinweis: '+task['due'] if task.get('due') else '')
@@ -400,21 +412,48 @@ def commit_voice(c, decision, rid):
 
 
 def review_voice(pid, accept, edits=None):
-    with connect() as c:
-        c.execute('BEGIN IMMEDIATE')
-        proposal=c.execute('SELECT * FROM voice_proposals WHERE id=?',(pid,)).fetchone()
-        if not proposal: raise ValueError('Vorschlag fehlt')
+    # Serialize reviews without holding a database write transaction during HTTP.
+    with VOICE_REVIEW_LOCK:
+        proposals=rows('SELECT * FROM voice_proposals WHERE id=?',(pid,))
+        if not proposals: raise ValueError('Vorschlag fehlt')
+        proposal=proposals[0]
         if proposal['state']!='pending': return {'state':proposal['state']}
         decision=json.loads(proposal['payload'])
         if edits:
             for key,limit in [('title',200),('summary',2000),('category',80)]:
                 if key in edits: decision[key]=text(edits,key,limit)
             if decision.get('category','Allgemein') not in ('Arbeit','Studium','Training','Investieren','Privat','Allgemein'): raise ValueError('Ungültiges Thema')
-        result=commit_voice(c,decision,proposal['recording_id']) if accept else decision
-        state='accepted' if accept else 'dismissed'
-        c.execute('UPDATE voice_proposals SET state=?,payload=? WHERE id=?',(state,json.dumps(result,ensure_ascii=False),pid))
-        result.update(state=state,proposal_id=pid,reply='Gespeichert.' if accept else 'Verworfen.')
-        c.execute('UPDATE voice_actions SET result=? WHERE recording_id=?',(json.dumps(result,ensure_ascii=False),proposal['recording_id']))
+        if accept and decision['action']=='calendar':
+            provider=(edits or {}).get('calendar_provider','')
+            if provider not in ('google','microsoft'):raise ValueError('Bitte Zielkalender wählen: Google privat oder Outlook Arbeit.')
+            decision['calendar_provider']=provider
+            from calendar_sync import create_event
+            rid=proposal['recording_id']
+            with connect() as c:
+                pending=c.execute('SELECT * FROM calendar_writes WHERE recording_id=?',(rid,)).fetchone()
+                if pending:
+                    if pending['provider']!=provider:raise ValueError('Eintrag wurde bereits bei diesem Kalender angefragt. Zum Vermeiden von Duplikaten denselben Zielkalender erneut bestätigen.')
+                    decision=json.loads(pending['payload']);request_id=pending['request_id']
+                else:
+                    request_id=uuid.uuid4().hex
+                    c.execute('INSERT INTO calendar_writes VALUES(?,?,?,?,NULL)',(rid,provider,request_id,json.dumps(decision,ensure_ascii=False)))
+                    c.execute('UPDATE voice_proposals SET payload=? WHERE id=?',(json.dumps(decision,ensure_ascii=False),pid))
+            try:
+                if pending and pending['result']:external=json.loads(pending['result'])
+                else:
+                    with CALENDAR_LOCK:external=create_event(provider,decision,request_id)
+                    with connect() as c:c.execute('UPDATE calendar_writes SET result=? WHERE recording_id=?',(json.dumps(external),rid))
+            except Exception as error:
+                raise ValueError('Kalendereintrag nicht bestätigt. Anmeldung und Schreibberechtigung prüfen; bei Zeitüberschreitung denselben Vorschlag im selben Kalender erneut bestätigen. '+('Google: calendar_sync.py google-login.' if provider=='google' else 'Outlook: calendar_sync.py microsoft-login.')) from error
+            decision['external_event']=external
+        if not accept and decision['action']=='calendar' and rows('SELECT recording_id FROM calendar_writes WHERE recording_id=?',(proposal['recording_id'],)):
+            raise ValueError('Kalendereintrag wurde bereits angefragt. Bitte denselben Zielkalender erneut bestätigen und den Eintrag dort prüfen, bevor du ihn verwerfen möchtest.')
+        with connect() as c:
+            result=commit_voice(c,decision,proposal['recording_id']) if accept else decision
+            state='accepted' if accept else 'dismissed'
+            result.update(state=state,proposal_id=pid,reply=('Im gewählten Kalender gespeichert.' if decision['action']=='calendar' else 'Gespeichert.') if accept else 'Verworfen.')
+            c.execute('UPDATE voice_proposals SET state=?,payload=? WHERE id=?',(state,json.dumps(result,ensure_ascii=False),pid))
+            c.execute('UPDATE voice_actions SET result=? WHERE recording_id=?',(json.dumps(result,ensure_ascii=False),proposal['recording_id']))
         return result
 
 
@@ -427,13 +466,14 @@ def apply_voice_action(rid, transcript, mode):
     normalized=re.sub(r'[.!?,]','',transcript.lower()).strip()
     pending=rows("SELECT id FROM voice_proposals WHERE session_id=? AND state='pending' AND created>datetime('now','-30 minutes') ORDER BY id DESC LIMIT 1",(session,)) if session else []
     if mode=='assistant' and pending and normalized in ('ja','ja bitte','ja speichern','ja bitte speichern','ja das passt','ja mach das','bestätige','bestätigen','speichern','nein','verwerfen','nein danke','nein nicht speichern'):
-        result=review_voice(pending[0]['id'],normalized not in ('nein','verwerfen','nein danke','nein nicht speichern'))
+        try:result=review_voice(pending[0]['id'],normalized not in ('nein','verwerfen','nein danke','nein nicht speichern'))
+        except ValueError:result={'reply':'Bitte wähle im Vorschlag den Zielkalender und bestätige dort.'}
         decision={'action':'answer','reply':result['reply'],'tasks':[]}
     else:
         history=VOICE_DIALOGUE.get(session,[]) if session else []
         agenda=agenda_answer(transcript) if mode=='assistant' else None
         decision={'action':'answer','reply':agenda,'tasks':[]} if agenda else decide_voice(transcript,mode,lambda path,payload,timeout=240:generate(path,payload,timeout,voice=True),settings()['model'],reference=reference,history=history)
-        if session:
+        if session and mode=='assistant':
             if len(VOICE_DIALOGUE)>50: VOICE_DIALOGUE.pop(next(iter(VOICE_DIALOGUE)))
             VOICE_DIALOGUE[session]=(history+[{'user':transcript[:1500],'assistant':decision.get('reply','')[:1500]}])[-4:]
     with connect() as c:
@@ -454,10 +494,19 @@ def apply_voice_action(rid, transcript, mode):
     return decision
 
 
+def discard_ephemeral(rid):
+    record=rows('SELECT mode FROM recordings WHERE id=?',(rid,))
+    if not record or record[0]['mode'] not in ('assistant','silent'): return
+    with connect() as c: c.execute("UPDATE recordings SET transcript='' WHERE id=?",(rid,))
+    for suffix in ('','.clean.wav'):
+        (DATA/'recordings'/(rid+suffix)).unlink(missing_ok=True)
+
+
 def recording_worker():
     while True:
         rid = JOBS.get()
         job_start=time.monotonic()
+        keep_recording=False
         try:
             with MODEL_LOCK:
                 with connect() as c:
@@ -468,14 +517,14 @@ def recording_worker():
                 except Exception:
                     pass
                 speech_mode=rows('SELECT mode FROM recordings WHERE id=?',(rid,))[0]['mode']
-                profile=profile_for_mode(settings()['speech_profile'],speech_mode)
+                profile=active_speech_profile(speech_mode)
                 cmd = [sys.executable, str(ROOT/'transcribe.py'), str(DATA/'recordings'/rid), str(speech_model_path(ROOT,profile))]
                 learned=[word.strip() for item in rows("SELECT words FROM speech_samples WHERE own_voice=1 AND corrected!='' ORDER BY created DESC LIMIT 50") for word in item['words'].split(',')]
                 env = {**os.environ, 'HF_HUB_OFFLINE': '1', 'JARVIS_DENOISE':'1' if settings()['denoise'] and not rows('SELECT preprocessed FROM recordings WHERE id=?',(rid,))[0]['preprocessed'] else '0', 'JARVIS_GLOSSARY':speech_prompt(settings()['glossary'],learned)}
                 stt_start=time.monotonic()
                 result = subprocess.run(cmd, capture_output=True, text=True, timeout=900, env=env)
                 if result.returncode:
-                    raise RuntimeError('Lokale Transkription fehlgeschlagen. Aufnahme bleibt erhalten. Installation und Sprachmodell prüfen.')
+                    raise RuntimeError('Lokale Transkription fehlgeschlagen. Installation und Sprachmodell prüfen.')
                 stt_done=time.monotonic()
                 transcript = json.loads(result.stdout.strip().splitlines()[-1])['text']
                 with connect() as c:
@@ -484,7 +533,8 @@ def recording_worker():
                     mode=rows('SELECT mode FROM recordings WHERE id=?',(rid,))[0]['mode']
                     if mode in ('assistant','silent'):
                         action=apply_voice_action(rid,transcript,mode)
-                        if not action.get('keep_transcript'):
+                        keep_recording=bool(action.get('keep_transcript'))
+                        if not keep_recording:
                             with connect() as c: c.execute("UPDATE recordings SET transcript='' WHERE id=?",(rid,))
                             (DATA/'recordings'/rid).unlink(missing_ok=True)
                     elif mode=='training':
@@ -496,11 +546,12 @@ def recording_worker():
                         c.execute("UPDATE recordings SET status='done',timings=? WHERE id=?",(json.dumps(timings),rid))
                 except Exception:
                     with connect() as c:
-                        c.execute("UPDATE recordings SET status='done',error='Transkript fertig; KI-Protokoll noch nicht erstellt. Analyse manuell erneut versuchen.' WHERE id=?",(rid,))
+                        c.execute("UPDATE recordings SET status='done',error='Analyse fehlgeschlagen. Bei temporären Aufnahmen bitte erneut sprechen; gespeicherte Transkripte können erneut analysiert werden.' WHERE id=?",(rid,))
         except Exception as e:
             with connect() as c:
                 c.execute("UPDATE recordings SET status='error',error=? WHERE id=?", (str(e)[:500], rid))
         finally:
+            if not keep_recording: discard_ephemeral(rid)
             JOBS.task_done()
 
 
@@ -606,6 +657,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(rows('SELECT * FROM holdings ORDER BY id DESC LIMIT 3000'))
             if path == '/api/speech/samples':
                 return self.send(rows('SELECT * FROM speech_samples ORDER BY created DESC LIMIT 100'))
+            if path == '/api/calendar/status':
+                cfg=settings()
+                return self.send({provider:{'connected':(DATA/'private'/filename).exists(),'last_sync':cfg.get(provider+'_last_sync',''),'error':cfg.get(provider+'_sync_error','')} for provider,filename in [('google','google-token.json'),('microsoft','microsoft-cache.json')]})
             if path == '/api/voice/proposals':
                 items=rows("SELECT * FROM voice_proposals WHERE state='pending' ORDER BY id DESC LIMIT 100")
                 for item in items: item['payload']=json.loads(item['payload'])
@@ -892,7 +946,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(result.stdout,'audio/wav')
         if path == '/api/recordings':
             session_id=text(b,'session_id',64,False)
-            mode=text(b,'mode',20,False) or 'protocol'
+            mode=text(b,'mode',20,False) or 'silent'
             if mode not in ('protocol','assistant','silent','training'): raise ValueError('Ungültiger Sprachmodus')
             if mode=='training' and b.get('own_voice') is not True: raise ValueError('Lernmodus nur für deine eigene Stimme bestätigen')
             captured=text(b,'captured_at',80,False)
@@ -918,6 +972,11 @@ class Handler(BaseHTTPRequestHandler):
             (directory/rid).write_bytes(raw)
             with connect() as c:
                 c.execute('INSERT INTO recordings(id,status,mime,mode,captured_at,client_key,session_id,preprocessed) VALUES(?,?,?,?,?,?,?,?)',(rid,'saved',mime,mode,captured,client_key,session_id,int(b.get('preprocessed') is True)))
+            if mode in ('assistant','silent'):
+                def expire():
+                    abandoned=rows('SELECT status FROM recordings WHERE id=?',(rid,))
+                    if abandoned and abandoned[0]['status'] in ('saved','error'): discard_ephemeral(rid)
+                timer=threading.Timer(600,expire);timer.daemon=True;timer.start()
             return self.send({'ok':True,'id':rid})
         if path == '/api/transcribe':
             rid = text(b,'id',32)
@@ -925,7 +984,8 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError('Aufnahme nicht gefunden')
             speech_mode=rows('SELECT mode FROM recordings WHERE id=?',(rid,))[0]['mode']
             if not stt_ready(speech_mode):
-                return self.send({'error':'Transkription noch nicht installiert. Aufnahme ist gespeichert. Auf dem Laptop: bash setup.sh'},code=409)
+                discard_ephemeral(rid)
+                return self.send({'error':'Transkription noch nicht installiert. Temporäre Sprachaufnahmen werden gelöscht. Auf dem Laptop: bash setup.sh'},code=409)
             with connect() as c:
                 pending = c.execute("SELECT COUNT(*) FROM recordings WHERE status IN ('queued','processing','analyzing')").fetchone()[0]
                 if pending:
@@ -957,22 +1017,8 @@ class Handler(BaseHTTPRequestHandler):
             provider = text(b,'provider',20)
             if provider not in ('google','microsoft'):
                 raise ValueError('Unbekannter Kalenderanbieter')
-            if not CALENDAR_LOCK.acquire(blocking=False):
-                return self.send({'error':'Kalendersynchronisation läuft bereits'},code=409)
-            try:
-                try:
-                    from calendar_sync import fetch_events
-                    source,entries = fetch_events(provider)
-                except ImportError:
-                    return self.send({'error':'Kalenderpakete fehlen. Auf dem Laptop: bash setup.sh'},code=409)
-                except Exception:
-                    return self.send({'error':'Kalender konnte nicht abgerufen werden. Anmeldung und Kontofreigaben auf dem Laptop prüfen.'},code=409)
-                with connect() as c:
-                    c.execute('DELETE FROM events WHERE source=?',(source,))
-                    c.executemany('INSERT INTO events VALUES(?,?,?,?,?,?)',entries)
-                return self.send({'ok':True,'count':len(entries)})
-            finally:
-                CALENDAR_LOCK.release()
+            try:return self.send({'ok':True,'count':sync_calendar(provider)})
+            except Exception:return self.send({'error':'Kalenderabruf fehlgeschlagen. Anmeldung prüfen; gespeicherte Termine bleiben erhalten.'},code=409)
         if path == '/api/calendar/import':
             source = text(b,'source',80)
             if source not in ('Google-Import','Outlook-Import','ICS-Import'):
@@ -1050,10 +1096,38 @@ class Handler(BaseHTTPRequestHandler):
             MODEL_LOCK.release()
 
 
+def sync_calendar(provider):
+    from calendar_sync import fetch_events
+    with CALENDAR_LOCK:
+        try:source,entries=fetch_events(provider)
+        except Exception:
+            write_setting(provider+'_sync_error','Abruf fehlgeschlagen. Anmeldung und Verbindung prüfen.')
+            raise
+        with connect() as c:
+            c.execute('DELETE FROM events WHERE source=?',(source,))
+            c.executemany('INSERT INTO events VALUES(?,?,?,?,?,?)',entries)
+        write_setting(provider+'_last_sync',now());write_setting(provider+'_sync_error','')
+        return len(entries)
+
+
+def calendar_sync_cycle():
+    for provider,filename in [('google','google-token.json'),('microsoft','microsoft-cache.json')]:
+        if not (DATA/'private'/filename).exists():continue
+        try:sync_calendar(provider)
+        except Exception:pass  # Each provider keeps its own last successful snapshot.
+
+
+def periodic_calendars():
+    while True:
+        calendar_sync_cycle()
+        time.sleep(1800)
+
+
 def main():
     init()
     threading.Thread(target=recording_worker,daemon=True).start()
     threading.Thread(target=periodic_models,daemon=True).start()
+    threading.Thread(target=periodic_calendars,daemon=True).start()
     server = ThreadingHTTPServer(('127.0.0.1',PORT),Handler)
     server.daemon_threads = True
     print(f'Jarvis {VERSION}: http://127.0.0.1:{PORT}',flush=True)

@@ -1,27 +1,27 @@
 # Verbindungen und Einrichtungsbedarf
 
-## Google privat · Leseadapter implementiert
+## Google privat · Abruf und bestätigte Terminerstellung
 
 1. Google Calendar API in einem eigenen Google-Cloud-Projekt aktivieren.
 2. OAuth-Consent für privaten Nutzer konfigurieren; bei externer Test-App das eigene Konto als Testnutzer ergänzen.
 3. OAuth-Client **Desktop-App** erstellen und die JSON ausschliesslich lokal unter `private/google-client.json` ablegen.
 4. Auf dem Laptop `.venv/bin/python calendar_sync.py google-login` starten und im geöffneten Browser anmelden.
-5. In Jarvis „Kalender → Google abrufen“. Es wird nur der primäre Kalender gelesen, inklusive Wiederholungen im Zeitfenster. Kein Zurückschreiben.
+5. In Jarvis „Kalender → Google abrufen“. Es wird nur der primäre Kalender gelesen, inklusive Wiederholungen im Zeitfenster. Bestätigte Jarvis-Termine werden direkt in diesen Kalender geschrieben.
 
-Scope: `calendar.readonly`. Eine Test-App kann nach Ablauf ihrer Freigabe erneute Anmeldung benötigen. Der Adapter ist mit simulierten API-Antworten geprüft; persönliche Anmeldung und echte Kalenderdaten sind noch zu testen.
+Scopes: `calendar.readonly` und `calendar.events`. Bestehende Anmeldung für Schreibzugriff erneut ausführen. Eine Test-App kann nach Ablauf ihrer Freigabe erneute Anmeldung benötigen. Der Adapter ist mit simulierten API-Antworten geprüft; persönliche Anmeldung und echte Kalenderdaten sind noch zu testen.
 
-## Outlook geschäftlich · Leseadapter implementiert
+## Outlook geschäftlich · Abruf und bestätigte Terminerstellung
 
-1. Eine vom Arbeitgeber zulässige Microsoft-Entra-Public-Client-App registrieren. Delegierte Berechtigung `Calendars.Read`, Device-Code/Public-Client-Flow erlauben. Tenant-Richtlinien können Administratorfreigabe benötigen.
+1. Eine vom Arbeitgeber zulässige Microsoft-Entra-Public-Client-App registrieren. Delegierte Berechtigung `Calendars.ReadWrite`, Device-Code/Public-Client-Flow erlauben. Tenant-Richtlinien können Administratorfreigabe benötigen.
 2. Lokal `private/microsoft-app.json` erstellen: `{"client_id":"DEINE-APP-ID","tenant":"DEINE-TENANT-ID"}`.
 3. `.venv/bin/python calendar_sync.py microsoft-login` starten. Den lokal angezeigten Anmeldecode ausschliesslich auf der angegebenen Microsoft-Seite eingeben, nicht im Chat teilen.
-4. „Kalender → Outlook abrufen“. Es wird nur der Standardkalender gelesen. Wiederholungen werden über CalendarView aufgelöst; kein Zurückschreiben.
+4. „Kalender → Outlook abrufen“. Es wird nur der Standardkalender gelesen. Wiederholungen werden über CalendarView aufgelöst; bestätigte Jarvis-Termine werden direkt angelegt.
 
-Kalenderabrufe übertragen technisch notwendige Konto-/Anfragedaten an Google oder Microsoft. Die Modell- und Notizverarbeitung bleibt lokal. Token-Refresh erfolgt beim Abruf, kein Hintergrund-Polling.
+Kalenderabrufe übertragen technisch notwendige Konto-/Anfragedaten an Google oder Microsoft. Die Modell- und Notizverarbeitung bleibt lokal. Token-Refresh erfolgt beim Abruf, zusätzlich ruft der laufende Jarvis-Server beide angemeldeten Konten alle 30 Minuten ab.
 
 ## Kalenderdateien und lokale Planung
 
-ICS-Dateien aus Google oder Outlook lassen sich ohne OAuth importieren. Zeitraum: letzte 30 bis nächste 370 Tage. Wiederimport erkennt gleiche Einträge; entfernte Einträge werden bei ICS nicht gelöscht. Direkte Kontoabrufe ersetzen dagegen nur den zuvor gespeicherten Stand dieses Live-Anbieters und erst nach vollständig erfolgreichem Abruf. Lokal angelegte Termine bleiben getrennt. Zeiten werden als UTC gespeichert und in Europe/Zurich dargestellt. Kein Kalender-Schreibzugriff in Version 0.4.
+ICS-Dateien aus Google oder Outlook lassen sich ohne OAuth importieren. Zeitraum: letzte 30 bis nächste 370 Tage. Wiederimport erkennt gleiche Einträge; entfernte Einträge werden bei ICS nicht gelöscht. Direkte Kontoabrufe ersetzen dagegen nur den zuvor gespeicherten Stand dieses Live-Anbieters und erst nach vollständig erfolgreichem Abruf. Lokal angelegte Termine bleiben getrennt. Zeiten werden als UTC gespeichert und in Europe/Zurich dargestellt. Schreibzugriff ab Server 0.9.3 ausschliesslich für bestätigte Terminvorschläge im gewählten Standardkalender.
 
 ## Tokenablage
 
@@ -106,3 +106,24 @@ mit synthetischen Terminen prüft Desktop/Pixel-Layouts und Fehlerzustände; die
 Android-Pipeline kompiliert die APK und führt vorhandene Java-Tests aus. Ein echter
 Pixel-Test von Launcher-Grösse, Kalenderberechtigungen, Offlinebetrieb und
 Android-Hintergrundplanung bleibt nach der Installation erforderlich.
+
+
+## Direkte Kalenderintegration (Server 0.9.3)
+
+Einrichtung aktualisieren:
+
+```bash
+source .venv/bin/activate
+python calendar_sync.py google-login
+python calendar_sync.py microsoft-login
+```
+
+Beim Google-Login beide angezeigten Kalenderrechte erlauben. Bei Microsoft muss die Entra-App die delegierte Berechtigung `Calendars.ReadWrite` erlauben; ggf. ist eine Freigabe der Organisation nötig. Anmeldedaten bleiben lokal. Bereits eingerichtete reine Pixel-Kalenderimporte ersetzen diese OAuth-Schreibfreigabe nicht.
+
+Bei einem Terminvorschlag zeigt Jarvis den Zielkalender an. Arbeit schlägt Outlook, Privat/Training/Studium/Investieren Google vor. Vor dem Bestätigen lässt sich das ändern; bei unklarer Kategorie muss ein Ziel gewählt werden. Ein Termin wird nur im gewählten Kalender angelegt, nicht in beiden. Ein allgemeines gesprochenes „Ja“ ohne Zielauswahl verweist auf den Vorschlag in der Oberfläche.
+
+Bestätigen schreibt direkt in Google `primary` bzw. den Outlook-Standardkalender. Erst nach Bestätigung durch den Anbieter wird der Vorschlag angenommen. Bei Fehlern bleibt er offen. Wiederholungen verwenden dieselbe Google-Termin-ID bzw. Microsoft-transactionId. Nach einer bereits begonnenen Anfrage darf der Zielanbieter nicht gewechselt werden, damit eine unklare Netzwerkantwort keine Kopie im zweiten Kalender erzeugt. Der nächste Kontoabruf verwendet dieselbe externe Termin-ID und erzeugt keinen zweiten lokalen Eintrag. Keine Einladungen an Teilnehmer werden aus Gesprächsinhalten versendet.
+
+Der laufende Server ruft beide angemeldeten Kalender beim Start und anschliessend alle 30 Minuten ab. Der Fehler eines Anbieters verhindert den Abruf des anderen nicht. Die Kalenderansicht zeigt pro Anbieter den letzten erfolgreichen Abruf oder einen Fehler. Offline bleiben die zuletzt erfolgreich abgerufenen Daten sichtbar. Das Dashboard selbst lädt keine frischen Anbietertermine bei jedem Klick. Das Widget kann zusätzlich einen Abruf anfordern.
+
+Pro Kalender einen Abrufweg verwenden: den gleichen Kalender nicht gleichzeitig über Pixel und OAuth importieren, um doppelte Ansichten zu vermeiden. Der direkte Schreibweg funktioniert auch ohne Widget. Installation, OAuth-Freigabe und echter Schreibtest im persönlichen Konto sind nach dem Update noch erforderlich.

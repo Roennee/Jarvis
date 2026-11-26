@@ -12,7 +12,7 @@ if os.environ.get('JARVIS_DENOISE')=='1':
     try:
         cleaned=Path(temporary.name)/'speech.wav';clean_audio(source,cleaned);source=str(cleaned)
     except ValueError as error:print(str(error),file=sys.stderr)
-segments, info = model.transcribe(source, language='de', beam_size=3, vad_filter=True, condition_on_previous_text=False, initial_prompt=os.environ.get('JARVIS_GLOSSARY','')[:2000] or None)
+segments, info = model.transcribe(source, language='de', beam_size=5, vad_filter=True, condition_on_previous_text=False, initial_prompt=os.environ.get('JARVIS_GLOSSARY','')[:2000] or None)
 print(json.dumps({'text':' '.join(segment.text.strip() for segment in segments).strip(),'duration':info.duration},ensure_ascii=False))
 
 temporary.cleanup()

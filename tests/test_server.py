@@ -84,7 +84,7 @@ class WorkspaceTests(unittest.TestCase):
         with wave.open(buffer,'wb') as out:
             out.setparams((1,2,16000,0,'NONE',''));out.writeframes(b'\x01\x00'*16000)
         original=buffer.getvalue()
-        rid=self.data('/api/recordings',{'mime':'audio/wav','audio':base64.b64encode(original).decode()})['id']
+        rid=self.data('/api/recordings',{'mode':'protocol','mime':'audio/wav','audio':base64.b64encode(original).decode()})['id']
         prepared=self.data('/api/recordings/prepare',{'id':rid})
         self.assertEqual(prepared,self.data('/api/recordings/prepare',{'id':rid}))
         status,data,headers=self.req(prepared['url'],headers={'Range':'bytes=0-11'})
@@ -165,10 +165,51 @@ class WorkspaceTests(unittest.TestCase):
             second=self.app.apply_voice_action(rid,'Trage morgen um 14 Uhr Training ein','silent')
         self.assertEqual(first['proposal_id'],second['proposal_id']);self.assertEqual(first['reply'],'')
         self.assertEqual(first['state'],'pending')
-        first=self.data('/api/voice/review',{'id':first['proposal_id'],'accept':True})
+        external={'provider':'google','external_id':'approved-training','id':'f'*64,'source':'Google live','title':'Training','start':'2026-11-16T13:00:00+00:00','end':'2026-11-16T13:30:00+00:00','details':'Confirmed'}
+        with patch('calendar_sync.create_event',return_value=external) as create:
+            self.assertEqual(self.req('/api/voice/review',{'id':first['proposal_id'],'accept':True})[0],400)
+            first=self.data('/api/voice/review',{'id':first['proposal_id'],'accept':True,'calendar_provider':'google'})
+            self.data('/api/voice/review',{'id':first['proposal_id'],'accept':True,'calendar_provider':'google'})
+            self.assertEqual(create.call_count,1)
         self.assertEqual(self.data('/api/voice/result?id='+rid)['result']['event_id'],first['event_id'])
         self.assertEqual(len([e for e in self.data('/api/events') if e['id']==first['event_id']]),1)
         self.assertEqual(self.req('/api/recordings',{'mime':'audio/wav','audio':'eA==','mode':'untrusted'})[0],400)
+
+    def test_external_calendar_failure_stays_pending_and_retries_same_request(self):
+        from unittest.mock import patch
+        payload={'mime':'audio/wav','audio':base64.b64encode(b'audio').decode(),'mode':'silent'}
+        rid=self.data('/api/recordings',payload)['id']
+        decision={'action':'calendar','title':'Work','category':'Arbeit','start':'2027-01-15T14:00:00+01:00','end':'2027-01-15T15:00:00+01:00','tasks':[]}
+        with patch.object(self.app,'decide_voice',return_value=decision):proposal=self.app.apply_voice_action(rid,'Morgen um 14 Uhr Arbeit','silent')
+        body={'id':proposal['proposal_id'],'accept':True,'calendar_provider':'microsoft'}
+        external={'provider':'microsoft','external_id':'work-event','id':'a'*64,'source':'Outlook live','title':'Work','start':decision['start'],'end':decision['end'],'details':''}
+        with patch('calendar_sync.create_event',side_effect=[TimeoutError('lost reply'),external]) as create:
+            self.assertEqual(self.req('/api/voice/review',body)[0],400)
+            self.assertEqual(self.app.rows('SELECT state FROM voice_proposals WHERE id=?',(proposal['proposal_id'],))[0]['state'],'pending')
+            self.assertEqual(self.app.rows('SELECT * FROM events WHERE id=?',(external['id'],)),[])
+            self.assertEqual(self.req('/api/voice/review',{**body,'calendar_provider':'google'})[0],400)
+            self.assertEqual(self.req('/api/voice/review',{**body,'accept':False})[0],400)
+            accepted=self.data('/api/voice/review',body)
+            self.assertEqual(accepted['state'],'accepted')
+            self.assertEqual(create.call_args_list[0].args[2],create.call_args_list[1].args[2])
+            self.assertEqual(create.call_count,2)
+        from calendar_sync import fetch_events
+        with patch('calendar_sync.fetch_events',return_value=('Outlook live',[tuple(external[k] for k in ('id','title','start','end','source','details'))])):
+            self.app.sync_calendar('microsoft')
+        self.assertEqual(len(self.app.rows('SELECT id FROM events WHERE id=?',(external['id'],))),1)
+
+    def test_sync_cycle_updates_both_accounts_even_when_one_fails(self):
+        from unittest.mock import patch
+        directory=Path(self.tmp.name)/'private';directory.mkdir(exist_ok=True)
+        filenames=['google-token.json','microsoft-cache.json']
+        for filename in filenames:(directory/filename).write_text('{}')
+        try:
+            with patch.object(self.app,'sync_calendar',side_effect=[OSError('offline'),3]) as sync:
+                self.app.calendar_sync_cycle()
+                self.assertEqual([c.args[0] for c in sync.call_args_list],['google','microsoft'])
+            status=self.data('/api/calendar/status');self.assertTrue(status['google']['connected']);self.assertTrue(status['microsoft']['connected'])
+        finally:
+            for filename in filenames:(directory/filename).unlink()
 
     def test_both_modes_require_review(self):
         from unittest.mock import patch
@@ -374,3 +415,22 @@ class VoiceWorkerTests(unittest.TestCase):
             self.assertEqual(row['status'],'done');self.assertIn('reasoning_s',json.loads(row['timings']));self.assertEqual(row['transcript'],'');self.assertFalse((directory/rid).exists())
             self.assertEqual(len(app.rows('SELECT * FROM tasks')),0)
             self.assertEqual(len(app.rows("SELECT * FROM voice_proposals WHERE state='pending'")),1)
+
+    def test_ephemeral_cleanup_on_recognition_and_analysis_failure(self):
+        from unittest.mock import patch
+        from types import SimpleNamespace
+        for failure in ('recognition','analysis'):
+            with self.subTest(failure=failure),tempfile.TemporaryDirectory() as tmp,patch.dict(os.environ,{'JARVIS_DATA_DIR':tmp}):
+                spec=importlib.util.spec_from_file_location('failed_voice_worker',Path(__file__).resolve().parents[1]/'server.py')
+                app=importlib.util.module_from_spec(spec);spec.loader.exec_module(app);app.init()
+                rid='e'*32;directory=Path(tmp)/'recordings';directory.mkdir();(directory/rid).write_bytes(b'audio');(directory/(rid+'.clean.wav')).write_bytes(b'clean')
+                with app.connect() as c:c.execute("INSERT INTO recordings(id,status,mime,mode) VALUES(?, 'queued','audio/wav','silent')",(rid,))
+                result=SimpleNamespace(returncode=1 if failure=='recognition' else 0,stdout=json.dumps({'text':'private conversation'}))
+                with patch.object(app,'ollama',return_value={}),patch.object(app,'apply_voice_action',side_effect=ValueError('analysis failed')),patch.object(app.subprocess,'run',return_value=result):
+                    threading.Thread(target=app.recording_worker,daemon=True).start();app.JOBS.put(rid)
+                    import time
+                    deadline=time.monotonic()+5
+                    while app.JOBS.unfinished_tasks and time.monotonic()<deadline:time.sleep(.01)
+                    self.assertEqual(app.JOBS.unfinished_tasks,0)
+                self.assertEqual(app.rows('SELECT transcript FROM recordings WHERE id=?',(rid,))[0]['transcript'],'')
+                self.assertEqual(list(directory.iterdir()),[])

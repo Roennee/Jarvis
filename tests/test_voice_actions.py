@@ -36,3 +36,19 @@ class VoiceActionsTests(unittest.TestCase):
         self.assertEqual(d['tasks'][0]['body'],'Mischa anrufen');self.assertEqual(d['category'],'Arbeit')
         d=decide('Erstelle ein Transkript davon','assistant',None,'model',REF)
         self.assertTrue(d['keep_transcript'])
+
+    def test_silent_filters_notes_and_keeps_concrete_tasks(self):
+        source='Ich muss Mischa anrufen.'
+        for tasks,action in [([], 'none'),([{'body':'Mischa anrufen','evidence':'Mischa anrufen'}],'task')]:
+            result=decide(source,'silent',self.model(action='note',title='Gedanke',summary=source,evidence=source,tasks=tasks),'model',REF)
+            self.assertEqual(result['action'],action);self.assertEqual(result['summary'],'')
+
+    def test_silent_ambiguous_appointment_becomes_clarification_task(self):
+        source='Trage morgen Training ein'
+        result=decide(source,'silent',self.model(action='calendar',title='Training',evidence=source),'model',REF)
+        self.assertEqual(result['action'],'task');self.assertTrue(result['needs_review'])
+        self.assertIn('Termin klären',result['tasks'][0]['body'])
+
+    def test_bernese_date_words(self):
+        self.assertIn('2026-11-16T14:00',calendar_slot('morn am 14i Training',REF)[0])
+        self.assertIn('2026-11-15T14:00',calendar_slot('hüt um 14 Uhr',REF)[0])

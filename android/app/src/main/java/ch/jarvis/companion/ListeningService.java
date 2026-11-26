@@ -130,7 +130,7 @@ public class ListeningService extends Service {
         }
     }
     private void enqueue(byte[] pcm)throws Exception{
-        File dir=new File(getFilesDir(),"voice-pending");dir.mkdirs();
+        File dir=new File(getCacheDir(),"voice-pending");dir.mkdirs();
         long used=0;File[] stored=dir.listFiles();if(stored!=null)for(File f:stored)used+=f.length();
         if(used>100000000)throw new IOException("Lokaler Sprachspeicher voll. Dateien in der App prüfen/löschen.");
         File file=new File(dir,System.currentTimeMillis()+"-"+java.util.UUID.randomUUID()+".wav");
@@ -147,9 +147,11 @@ public class ListeningService extends Service {
                     cueVoice.speak("Lass mich kurz nachdenken.",android.speech.tts.TextToSpeech.QUEUE_FLUSH,null,"wait-"+turn);
             },2600);
         }
-        try{uploads.execute(()->process(file));}catch(RejectedExecutionException e){waiting=false;status="Warteschlange voll. Sprachdatei bleibt lokal; später erneut senden.";}
+        try{uploads.execute(()->process(file));}catch(RejectedExecutionException e){waiting=false;deleteClip(file);status="Warteschlange voll. Temporäre Aufnahme gelöscht.";}
     }
+    private void deleteClip(File file){for(String suffix:new String[]{"",".session",".receipt",".mode",".done"})new File(file.getPath()+suffix).delete();}
     private void process(File file){
+        boolean keep=false;
         try{
             String base=VoiceClient.base(this),rid="";
             String jobMode=VoiceClient.readText(new File(file.getPath()+".mode").toPath());
@@ -165,15 +167,16 @@ public class ListeningService extends Service {
                     feedback.finish();
                     status="Antwort bereit · "+decision.optString("action");
                     if("assistant".equals(jobMode)&&running){String reply=decision.optString("reply");if(!reply.isEmpty())speak(base,reply);followUntil=SystemClock.elapsedRealtime()+30000;status="Ich höre weiter · 30 Sekunden";}
-                    if(!decision.optBoolean("keep_transcript")){file.delete();new File(file.getPath()+".session").delete();new File(file.getPath()+".receipt").delete();new File(file.getPath()+".mode").delete();new File(file.getPath()+".done").delete();}
+                    keep=decision.optBoolean("keep_transcript");
+                    if(!keep){file.delete();new File(file.getPath()+".session").delete();new File(file.getPath()+".receipt").delete();new File(file.getPath()+".mode").delete();new File(file.getPath()+".done").delete();}
                     return;
                 }
                 if("error".equals(state)||"interrupted".equals(state))throw new IOException("Verarbeitung auf Laptop prüfen");
                 Thread.sleep(i<20?500:1000);
             }
-            throw new IOException("Laptop braucht länger. Original bleibt lokal.");
-        }catch(Exception e){status="Sprachdatei bleibt lokal: "+e.getMessage();}
-        finally{feedback.finish();waiting=false;}
+            throw new IOException("Laptop braucht länger. Temporäre Aufnahme wird gelöscht.");
+        }catch(Exception e){status="Verarbeitung fehlgeschlagen · temporäre Aufnahme gelöscht: "+e.getMessage();}
+        finally{if(!keep)deleteClip(file);feedback.finish();waiting=false;}
     }
     private boolean speakOnDevice(String text)throws Exception{
         if(!cueReady||cueVoice==null)return false;

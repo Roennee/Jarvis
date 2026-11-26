@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only Google/Microsoft calendar adapters. No external writes."""
+"""Google/Microsoft calendar adapters. Writes only after explicit proposal approval."""
 import argparse
 import hashlib
 import json
@@ -14,6 +14,8 @@ ROOT=Path(__file__).resolve().parent
 PRIVATE=Path(os.environ.get('JARVIS_DATA_DIR',str(ROOT)))/'private'
 GOOGLE_SCOPES=['https://www.googleapis.com/auth/calendar.readonly']
 MS_SCOPES=['Calendars.Read']
+GOOGLE_WRITE_SCOPES=['https://www.googleapis.com/auth/calendar.readonly','https://www.googleapis.com/auth/calendar.events']
+MS_WRITE_SCOPES=['Calendars.ReadWrite']
 
 
 def save(path,content):
@@ -25,23 +27,28 @@ def save(path,content):
     os.chmod(path,0o600)
 
 
-def google_credentials(login=False):
+def google_credentials(login=False,write=False):
     from google.oauth2.credentials import Credentials
     from google.auth.transport.requests import Request
     path=PRIVATE/'google-token.json'
-    creds=Credentials.from_authorized_user_file(str(path),GOOGLE_SCOPES) if path.exists() else None
+    scopes=GOOGLE_WRITE_SCOPES if write or login else GOOGLE_SCOPES
+    creds=Credentials.from_authorized_user_file(str(path)) if path.exists() else None
+    if creds and not creds.has_scopes(scopes):
+        if not login: raise ValueError('Google-Schreibfreigabe fehlt. calendar_sync.py google-login erneut ausführen.')
+        creds=None
     if creds and creds.expired and creds.refresh_token:creds.refresh(Request())
     if not creds or not creds.valid:
         if not login:raise ValueError('Google-Anmeldung fehlt oder ist abgelaufen. calendar_sync.py google-login auf dem Laptop ausführen.')
         from google_auth_oauthlib.flow import InstalledAppFlow
         client=PRIVATE/'google-client.json'
         if not client.exists():raise ValueError('private/google-client.json fehlt (Google Desktop-OAuth-Client).')
-        creds=InstalledAppFlow.from_client_secrets_file(str(client),GOOGLE_SCOPES).run_local_server(port=0)
+        creds=InstalledAppFlow.from_client_secrets_file(str(client),scopes).run_local_server(port=0)
     save(path,creds.to_json())
     return creds
 
 
-def microsoft_token(login=False):
+def microsoft_token(login=False,write=False):
+    scopes=MS_WRITE_SCOPES if write or login else MS_SCOPES
     import msal
     appfile=PRIVATE/'microsoft-app.json'
     if not appfile.exists():raise ValueError('private/microsoft-app.json fehlt (client_id und tenant).')
@@ -53,10 +60,10 @@ def microsoft_token(login=False):
     app=msal.PublicClientApplication(client_id,authority='https://login.microsoftonline.com/'+tenant,token_cache=cache)
     accounts=app.get_accounts()
     if len(accounts)>1:raise ValueError('Mehrere Konten im Cache. Für eindeutige Anmeldung separaten Cache verwenden.')
-    result=app.acquire_token_silent(MS_SCOPES,account=accounts[0]) if accounts else None
+    result=app.acquire_token_silent(scopes,account=accounts[0]) if accounts else None
     if not result or 'access_token' not in result:
         if not login:raise ValueError('Outlook-Anmeldung fehlt oder ist abgelaufen. calendar_sync.py microsoft-login ausführen.')
-        flow=app.initiate_device_flow(scopes=MS_SCOPES)
+        flow=app.initiate_device_flow(scopes=scopes)
         if 'user_code' not in flow:raise ValueError('Microsoft-Geräteanmeldung nicht verfügbar. Tenant-Richtlinie prüfen.')
         print(flow['message'],flush=True)
         result=app.acquire_token_by_device_flow(flow)
@@ -88,7 +95,7 @@ def fetch_events(provider):
             if not token:break
             if len(items)>10000:raise ValueError('Zu viele Google-Termine; Abfrage abgebrochen.')
     elif provider=='microsoft':
-        token=microsoft_token()
+        token=microsoft_token(write=True)
         query=urllib.parse.urlencode({'startDateTime':start.isoformat(),'endDateTime':end.isoformat(),'$top':'1000'})
         url='https://graph.microsoft.com/v1.0/me/calendarView?'+query
         while url:
@@ -106,8 +113,37 @@ def fetch_events(provider):
     return source,entries
 
 
+def create_event(provider,event,request_id):
+    """Create in the approved default calendar. Stable provider keys make retries safe."""
+    if provider not in ('google','microsoft'): raise ValueError('Zielkalender auswählen: Google privat oder Outlook Arbeit.')
+    if not request_id or any(c not in '0123456789abcdef' for c in request_id):raise ValueError('Ungültige Termin-Anfrage-ID')
+    begin=datetime.fromisoformat(event['start']);end=datetime.fromisoformat(event['end'])
+    if begin.tzinfo is None or end.tzinfo is None or end<=begin:raise ValueError('Ungültige Terminzeit')
+    title=event.get('title') or 'Termin'
+    details='In Jarvis bestätigt.'+(' Dauer: 30 Minuten (Standard).' if event.get('default_duration') else '')
+    if provider=='google':
+        from googleapiclient.discovery import build
+        from googleapiclient.errors import HttpError
+        api=build('calendar','v3',credentials=google_credentials(write=True),cache_discovery=False).events()
+        body={'id':request_id,'summary':title,'description':details,'start':{'dateTime':begin.isoformat()},'end':{'dateTime':end.isoformat()}}
+        try:result=api.insert(calendarId='primary',body=body).execute()
+        except HttpError as error:
+            if error.resp.status!=409:raise
+            result=api.get(calendarId='primary',eventId=request_id).execute()
+        if result.get('status')=='cancelled':raise ValueError('Termin wurde im Google-Kalender gelöscht; bitte neuen Vorschlag erstellen.')
+    else:
+        def utc(dt):return dt.astimezone(timezone.utc).replace(tzinfo=None).isoformat()
+        body={'transactionId':request_id,'subject':title,'body':{'contentType':'text','content':details},'start':{'dateTime':utc(begin),'timeZone':'UTC'},'end':{'dateTime':utc(end),'timeZone':'UTC'}}
+        request=urllib.request.Request('https://graph.microsoft.com/v1.0/me/events',data=json.dumps(body).encode(),headers={'Authorization':'Bearer '+microsoft_token(write=True),'Content-Type':'application/json','Prefer':'outlook.timezone="UTC"'},method='POST')
+        with urllib.request.urlopen(request,timeout=30) as response:result=json.load(response)
+    identity=result.get('id')
+    if not isinstance(identity,str) or not identity:raise ValueError('Kalender hat keine Termin-ID bestätigt. Erneut versuchen.')
+    source='Google live' if provider=='google' else 'Outlook live'
+    return {'provider':provider,'external_id':identity,'id':hashlib.sha256((source+identity).encode()).hexdigest(),'source':source,'title':title,'start':timestamp(event['start']),'end':timestamp(event['end']),'details':details}
+
+
 if __name__=='__main__':
-    parser=argparse.ArgumentParser(description='Einmalige lokale Kalenderanmeldung, nur Lesezugriff.')
+    parser=argparse.ArgumentParser(description='Lokale Kalenderanmeldung für Abruf und bestätigte Termine.')
     parser.add_argument('command',choices=['google-login','microsoft-login'])
     args=parser.parse_args()
     try:

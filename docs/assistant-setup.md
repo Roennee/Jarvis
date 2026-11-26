@@ -175,3 +175,21 @@ Range-Wiedergabe und synthetische Filterwirkung ab. Hardware-Mikrofone,
 Android-Berechtigungsdialoge, echter Sperrbildschirm, Konten und Sprachqualität
 müssen auf dem Pixel/Surface geprüft werden. Solange dein Laptop als Sprachserver
 dient, muss er eingeschaltet, erreichbar und Jarvis gestartet sein.
+
+
+## Zuhören und Vorschläge (0.9.2 / Android 0.6.3)
+
+Zuhören ist im Browser der Standard. Es schlägt konkrete Aufgaben und Termine vor, keine allgemeinen Notizen. Oben in jedem Bereich lassen sich die Vorschläge bestätigen oder verwerfen. Ohne Bestätigung entsteht kein Aufgaben- oder Kalendereintrag. Fehlen Datum oder Uhrzeit, erscheint eine Aufgabe zur Klärung.
+
+Sprachdateien dienen vorübergehend der Verarbeitung. Server und Android-App löschen sie nach Abschluss und bei Verarbeitungsfehlern. Nicht gestartete Server-Uploads verfallen nach zehn Minuten; unterbrochene Dateien werden beim nächsten Serverstart bereinigt. Der Browser gibt seine Audiovorschau nach dem Senden frei. Explizit gewählter Transkript- und Lernmodus behält Aufnahmen. Beim stillen Zuhören lösen Gesprächsinhalte keine Transkript-Speicherung aus.
+
+Ein installiertes Schweizerdeutsch-Modell wird beim Zuhören automatisch statt des Basis-Modells verwendet. Installation auf dem Jarvis-Rechner:
+
+```bash
+source .venv/bin/activate
+python setup-swiss-speech.py --activate
+```
+
+Das lädt ein grosses Modell herunter. Erkennungsqualität und Geschwindigkeit müssen mit der eigenen Stimme geprüft werden; der Surface-Prozessor kann dafür langsam sein. Zuhören sammelt keine Trainingsaufnahmen. Lernaufnahmen müssen ausdrücklich ausgewählt werden.
+
+Kalender: Das eingerichtete Android-Agenda-Widget plant alle 30 Minuten einen Abruf ausgewählter Pixel-Kalender sowie angemeldeter Google-/Microsoft-Konten. Android kann den Abruf verzögern. Der Jarvis-Rechner muss erreichbar sein. Ohne Widget erfolgt der Kontoabruf über die Kalenderknöpfe. Das Aktualisieren der Agenda allein lädt gespeicherte Daten. Ab Server 0.9.3 schreibt das Bestätigen von Terminvorschlägen direkt in den ausgewählten Google-/Outlook-Standardkalender. Dafür beide Konten erneut mit Schreibzugriff anmelden (siehe integrations.md). Beide angemeldeten Konten werden bei laufendem Server alle 30 Minuten abgerufen, unabhängig vom Widget.

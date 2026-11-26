@@ -18,11 +18,7 @@ const noteTopics=['Allgemein','Arbeit','Studium','Training','Investieren','Priva
 function field(label,input){const wrapper=el('label',label);wrapper.append(input);return wrapper}
 function inputValue(value,max=1000){const i=el('input');i.value=value||'';i.maxLength=max;return i}
 let notePage=0;
-async function loadProposals(){
- const proposals=await api('/api/voice/proposals');$('noteProposals').replaceChildren();
- if(!proposals.length)empty($('noteProposals'),'Keine offenen Vorschläge.');
- for(const p of proposals){const a=p.payload,card=el('div','','entry');card.append(el('h3',a.title||'Aufgabenvorschlag'));const title=inputValue(a.title||'Vorschlag',200),summary=el('textarea');summary.value=a.summary||'';summary.rows=3;summary.maxLength=2000;const category=el('select');noteTopics.forEach(v=>{const o=el('option',v);category.append(o)});category.value=a.category||'Allgemein';card.append(field('Titel',title),field('Zusammenfassung',summary),field('Thema (KI-Vorschlag)',category));if(a.start)card.append(el('p','Termin: '+fmt(a.start)));if(a.tasks?.length){card.append(el('h4','Aufgaben'));a.tasks.forEach(t=>card.append(el('p','• '+t.body+(t.owner?' · Verantwortlich: '+t.owner:' · Verantwortlich offen')+(t.due?' · '+t.due:''))))}const actions=el('div','','actions left');actions.append(taskButton('Bestätigen & ablegen',async()=>{await api('/api/voice/review',{id:p.id,accept:true,title:title.value,summary:summary.value||title.value,category:category.value});await loadNotes();toast('Bestätigt und abgelegt.')}),taskButton('Verwerfen',async()=>{await api('/api/voice/review',{id:p.id,accept:false});await loadNotes()}));card.append(actions);$('noteProposals').append(card)}
-}
+async function loadProposals(){await updateProposalCount();empty($('noteProposals'),'Offene Vorschläge stehen oben unter Bitte bestätigen.')}
 async function loadNotes(){await loadProposals();
  const query='q='+encodeURIComponent($('noteSearch').value)+'&archived='+$('noteArchive').value;
  const groups=await api('/api/notes/overview?'+query);
@@ -113,13 +109,14 @@ $('uploadRecording').onclick=async()=>{if(!recordBlob||uploading)return;uploadin
  const r=await api('/api/recordings',{mime:recordMime,audio:await toBase64(recordBlob),mode,own_voice:mode==='training',preprocessed:recordFiltered,session_id:browserSession,captured_at:new Date(recordStart||Date.now()).toISOString()});
  $('recordStatus').textContent='Gesendet · Jarvis verarbeitet …';
  await api('/api/transcribe',{id:r.id});await loadRecordings();watchVoice(r.id,mode);
- }catch(e){toast(e.message,true)}finally{uploading=false;$('uploadRecording').disabled=false}};
+ }catch(e){toast(e.message,true)}finally{if(!$('learningVoice').checked&&$('recordMode').value!=='protocol')clearCapturedAudio();uploading=false;$('uploadRecording').disabled=!recordBlob}};
+function clearCapturedAudio(){recordBlob=null;originalBlob=null;recordChunks=[];if(previewUrl)URL.revokeObjectURL(previewUrl);previewUrl='';$('preview').pause();$('preview').removeAttribute('src');$('preview').hidden=true;$('previewTools').hidden=true;$('downloadRecording').removeAttribute('href');$('downloadRecording').hidden=true;$('audioFile').value='';}
 const browserSession=crypto.randomUUID();
 async function watchVoice(id,mode){
  try{const r=await api('/api/voice/result?id='+id);
- if(r.status==='error')throw Error(r.error||'Verarbeitung fehlgeschlagen');
+ if(['error','interrupted'].includes(r.status))throw Error(r.error||'Verarbeitung fehlgeschlagen');
  if(r.status!=='done'){setTimeout(()=>watchVoice(id,mode),1800);return}
- $('recordStatus').textContent=r.error||'Fertig · Vorschläge unter Notizen prüfen.';await loadVoiceActions();await loadProposals();
+ $('recordStatus').textContent=r.error||'Fertig · Vorschläge oben bestätigen oder verwerfen.';await loadVoiceActions();await loadProposals();await updateProposalCount();
  if(mode==='assistant'&&r.result?.reply){lastAnswer=r.result.reply;toast(r.result.reply);await speak(r.result.reply)}
  }catch(e){toast(e.message,true)}
 }
@@ -170,5 +167,24 @@ async function saveCloud(remove=false){await api('/api/cloud/settings',{ai_mode:
 $('cloudForm').onsubmit=async e=>{e.preventDefault();try{await saveCloud()}catch(error){toast(error.message,true)}};$('cloudDisconnect').onclick=()=>saveCloud(true).catch(e=>toast(e.message,true));
 
 $('modelTest').onclick=async()=>{$('modelTest').disabled=true;try{toast('Aktives Modell wird mit erfundenen Beispielaufgaben geprüft …');const r=await api('/api/models/test',{});await loadModelReport();toast(r.passed?'Kurztest bestanden · '+r.seconds+' Sekunden':'Kurztest nicht bestanden. Ergebnis im Modellbericht prüfen.',!r.passed)}catch(e){toast(e.message,true)}finally{$('modelTest').disabled=false}};
-async function updateProposalCount(){if(!csrf||document.hidden)return;try{const p=await api('/api/voice/proposals');$('pendingReview').hidden=!p.length;$('pendingReview').textContent=p.length+' Vorschläge prüfen →'}catch{}}
+let proposalReviewBusy=false;
+const proposalCalendars=new Map();
+function calendarChoice(id,proposal){const select=el('select');for(const [value,label] of [['','Zielkalender auswählen'],['google','Google · privat (Standardkalender)'],['microsoft','Outlook · Arbeit (Standardkalender)']]){const option=el('option',label);option.value=value;select.append(option)}select.value=proposalCalendars.get(id)||proposal.calendar_provider||(proposal.category==='Arbeit'?'microsoft':['Privat','Training','Studium','Investieren'].includes(proposal.category)?'google':'');select.onchange=()=>proposalCalendars.set(id,select.value);return select}
+async function updateProposalCount(){
+ if(!csrf||document.hidden||proposalReviewBusy)return;
+ try{await refreshCalendarStatus();const proposals=await api('/api/voice/proposals');$('pendingReview').hidden=true;
+ $('proposalInbox').hidden=!proposals.length;const target=$('prominentProposals');if(target.contains(document.activeElement))return;target.replaceChildren();
+ for(const p of proposals){const a=p.payload,card=el('article','','entry');
+ card.append(el('h3',(a.action==='calendar'?'Termin: ':'')+(a.title||'Aufgabe')));
+ const calendar=a.action==='calendar'?calendarChoice(p.id,a):null;if(calendar)card.append(field('Direkt speichern in',calendar));
+ if(a.start)card.append(el('p',fmt(a.start)+' – '+fmt(a.end)+(a.default_duration?' · 30 Minuten vorgeschlagen':'')));
+ for(const t of a.tasks||[])card.append(el('p',t.body+(t.due?' · '+t.due:'')+(t.owner?' · '+t.owner:'')));
+ if(a.needs_review)card.append(el('p','Datum oder Uhrzeit fehlt. Als Klärungsaufgabe vorgeschlagen.'));
+ const actions=el('div','','actions left');
+ for(const [label,accept] of [['Bestätigen',true],['Verwerfen',false]]){const b=taskButton(label,async()=>{if(proposalReviewBusy)return;proposalReviewBusy=true;b.disabled=true;try{await api('/api/voice/review',{id:p.id,accept,calendar_provider:calendar?.value||''});proposalCalendars.delete(p.id);proposalReviewBusy=false;b.blur();await updateProposalCount();await refreshView(location.hash.slice(1)||'overview')}finally{proposalReviewBusy=false;b.disabled=false}});if(accept)b.classList.add('primary');actions.append(b)}
+ card.append(actions);target.append(card)}
+ }catch{}}
+
 setInterval(updateProposalCount,10000);setTimeout(updateProposalCount,1500);
+
+async function refreshCalendarStatus(){const status=await api('/api/calendar/status');$('calendarAuthStatus').textContent=['Automatischer Abruf: alle 30 Minuten bei laufendem Jarvis.',...Object.entries(status).map(([provider,s])=>(provider==='google'?'Google privat':'Outlook Arbeit')+': '+(!s.connected?'Anmeldung fehlt':s.error||('letzter Abruf '+(s.last_sync?fmt(s.last_sync):'noch ausstehend'))))].join(' · ')}
