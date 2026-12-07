@@ -1,7 +1,7 @@
 name: Jarvis checks and Android prototype
 on:
   push:
-    branches: [main]
+    branches: [main, feature/minimal-phone]
   pull_request:
   workflow_dispatch:
 permissions:

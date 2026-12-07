@@ -3,11 +3,11 @@ android {
     namespace 'ch.jarvis.companion'
     compileSdk 35
     defaultConfig {
-        applicationId 'ch.jarvis.companion'
+        applicationId 'ch.jarvis.phone'
         minSdk 29
         targetSdk 35
-        versionCode 13
-        versionName '0.6.3'
+        versionCode 14
+        versionName '0.7.0'
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
     }
     signingConfigs {
