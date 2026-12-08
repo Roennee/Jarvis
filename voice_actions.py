@@ -5,6 +5,7 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 ZONE=ZoneInfo('Europe/Zurich')
+WEEKDAYS=('montag','dienstag','mittwoch','donnerstag','freitag','samstag','sonntag')
 
 def calendar_slot(source, reference=None):
     reference=reference or datetime.now(ZONE)
@@ -12,18 +13,29 @@ def calendar_slot(source, reference=None):
     for dialect,standard in [('hüt','heute'),('hüüt','heute'),('morn','morgen'),('übermorn','übermorgen')]:
         source=re.sub(r'\b'+dialect+r'\b',standard,source)
     source=re.sub(r'\b(?:am|um)\s+(\d{1,2})(?:i|ig)\b',r'um \1 Uhr',source)
-    date_match=re.search(r'\b(20\d{2}-\d{2}-\d{2})\b',source)
-    if date_match:
-        day=datetime.strptime(date_match[1],'%Y-%m-%d').date()
-    elif re.search(r'\bübermorgen\b',source): day=reference.date()+timedelta(days=2)
-    elif re.search(r'\bmorgen\b',source): day=reference.date()+timedelta(days=1)
-    elif re.search(r'\bheute\b',source): day=reference.date()
-    else: return None
-    # Only explicit clock times, with "um" or "Uhr"; no invented time.
-    match=re.search(r'\bum\s+(\d{1,2})(?:[:.]([0-5]\d))?(?:\s*uhr)?\b',source)
-    if not match: match=re.search(r'\b(\d{1,2})(?:[:.]([0-5]\d))?\s*uhr\b',source)
-    if not match or int(match[1])>23: return None
-    naive=datetime.combine(day,datetime.min.time()).replace(hour=int(match[1]),minute=int(match[2] or 0))
+    dates=re.findall(r'\b20\d{2}-\d{2}-\d{2}\b',source)
+    relative=re.findall(r'\b(?:übermorgen|morgen|heute)\b',source)
+    weekdays=re.findall(r'\b(?:'+ '|'.join(WEEKDAYS)+r')\b',source)
+    if len(dates)+len(relative)+len(weekdays)!=1:
+        return None
+    if dates:
+        try: day=datetime.strptime(dates[0],'%Y-%m-%d').date()
+        except ValueError: return None
+    elif relative:
+        day=reference.date()+timedelta(days={'heute':0,'morgen':1,'übermorgen':2}[relative[0]])
+    else:
+        # "Nächsten Freitag" has regional interpretations. Ask for clarification.
+        if re.search(r'\b(?:nächst\w*|übernächst\w*|letzte\w*)\s+'+weekdays[0],source):
+            return None
+        delta=(WEEKDAYS.index(weekdays[0])-reference.weekday())%7
+        day=reference.date()+timedelta(days=delta)
+    times=re.findall(r'\b(?:um\s+(\d{1,2})(?:[:.]([0-5]\d))?(?:\s*uhr)?|(\d{1,2})(?:[:.]([0-5]\d))?\s*uhr)\b',source)
+    if len(times)!=1 or re.search(r'\b(?:oder|vielleicht|eventuell|allenfalls|abgesagt|verschoben)\b',source):
+        return None
+    hour,minute,other_hour,other_minute=times[0]
+    hour,minute=int(hour or other_hour),int(minute or other_minute or 0)
+    if hour>23: return None
+    naive=datetime.combine(day,datetime.min.time()).replace(hour=hour,minute=minute)
     begin=naive.replace(tzinfo=ZONE)
     if begin.astimezone(ZoneInfo('UTC')).astimezone(ZONE).replace(tzinfo=None)!=naive: return None
     if begin.utcoffset()!=begin.replace(fold=1).utcoffset(): return None
@@ -48,7 +60,7 @@ def decide(transcript, mode, generate, model, reference=None, history=None):
         'Erfinde keine Angaben und behaupte keine ausgeführten Aktionen. Keine Löschungen oder externen Aktionen. '
         'Antworte als JSON: action, evidence (wörtliches Zitat), title, summary, category (Arbeit, Studium, Training, Investieren, Privat, Allgemein), reply, tasks (Liste mit body, owner, due und evidence als wörtlichem Zitat). Aufgaben sind am wichtigsten: erkenne konkrete Zusagen und To-dos auch neben einer Notiz. Keine Smalltalk-Notizen; nur relevante dauerhafte Informationen, Entscheidungen oder explizite Merkwünsche. '
         'Für answer nur action und reply ausgeben, keine leeren Metadaten. Für andere Aktionen nur relevante Felder. reply: maximal zwei kurze gesprochene Sätze. Höchstens fünf konkrete Aufgaben. Kalenderfragen zum Bestand kannst du nicht beantworten. '
-        'Beim stillen Zuhören ausschliesslich konkrete Aufgaben und Termine vorschlagen, keine Notizen oder Zusammenfassungen. Auch vereinbarte Termine aus Gesprächen erkennen. '
+        'Beim stillen Zuhören ausschliesslich konkrete Aufgaben und Termine vorschlagen, keine Notizen oder Zusammenfassungen. Bereits vereinbarte Termine aus Gesprächen als calendar priorisieren, auch ohne Kalenderbefehl. Beispiel: «Wir treffen uns am Freitag um 14 Uhr zum Projektmeeting». Keine abgesagten, hypothetischen oder bloss erwähnten Termine. Das Zitat muss Tag und Uhrzeit enthalten, wenn sie genannt wurden. '
         'Im Gespräch natürlich antworten und bei Unklarheiten nachfragen. Speicherung wird separat bestätigt. Im stillen Modus niemals antworten oder nachfragen; nur konkrete Aufgaben- und Terminvorschläge erfassen. Die Eingabe stammt aus schweizerdeutschen Gesprächen. Aufgaben anderer Personen nicht als Zusage des Nutzers ausgeben; unbekannte Verantwortliche leer lassen.')
     result=generate('/api/chat',dict(model=model,think=False,stream=False,keep_alive=0,format='json',
         messages=[{'role':'system','content':prompt},{'role':'user','content':json.dumps({'mode':mode,'transcript':transcript,'recent_dialogue':history or []},ensure_ascii=False)}],
@@ -89,4 +101,7 @@ def decide(transcript, mode, generate, model, reference=None, history=None):
                 decision.update(action='task',tasks=decision['tasks']+[{'body':'Termin klären: '+(decision.get('title') or 'Datum und Uhrzeit fehlen'),'owner':'','due':''}])
             else: decision['action']='task' if tasks else 'none'
         decision['summary']=''
+        decision.pop('evidence',None)
+        for task in decision['tasks']: task.pop('evidence',None)
+        if decision['action']=='calendar': decision['calendar_provider']='microsoft'
     return decision

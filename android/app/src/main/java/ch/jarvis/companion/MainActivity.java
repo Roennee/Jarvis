@@ -35,7 +35,7 @@ public class MainActivity extends Activity {
         handler.postDelayed(this,1500);
     }};
     @Override public void onCreate(Bundle state){super.onCreate(state);agendaView=widgetView(getIntent());openDashboard();}
-    private String widgetView(Intent i){String v=i.getStringExtra("agenda_view");return "calendar".equals(v)||"tasks".equals(v)?v:"";}
+    private String widgetView(Intent i){String v=i.getStringExtra("agenda_view");return "calendar".equals(v)||"tasks".equals(v)||"overview".equals(v)?v:"";}
     @Override protected void onNewIntent(Intent i){super.onNewIntent(i);setIntent(i);agendaView=widgetView(i);if(web!=null&&trusted(web.getUrl())&&!agendaView.isEmpty())web.loadUrl(origin+"/#"+agendaView);}
     private void addAgendaWidget(){
         new android.app.AlertDialog.Builder(this).setTitle("Dein Tag auf dem Startbildschirm").setMessage("Schwarz, drei Termine und drei offene Aufgaben. Aktualisiert ungefähr alle 30 Minuten, wenn Android es zulässt. Dabei werden ausgewählte Pixel-Kalender und verbundene Kontokalender abgerufen. Laptop und Tailscale müssen erreichbar sein. Offline bleibt der letzte Stand sichtbar.").setPositiveButton("Widget hinzufügen",(d,w)->{android.appwidget.AppWidgetManager m=android.appwidget.AppWidgetManager.getInstance(this);if(m.isRequestPinAppWidgetSupported())m.requestPinAppWidget(new ComponentName(this,AgendaWidget.class),null,null);else Toast.makeText(this,"Startbildschirm gedrückt halten → Widgets → Jarvis.",Toast.LENGTH_LONG).show();}).setNegativeButton("Abbrechen",null).show();

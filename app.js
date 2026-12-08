@@ -181,7 +181,7 @@ async function updateProposalCount(){
  for(const t of a.tasks||[])card.append(el('p',t.body+(t.due?' · '+t.due:'')+(t.owner?' · '+t.owner:'')));
  if(a.needs_review)card.append(el('p','Datum oder Uhrzeit fehlt. Als Klärungsaufgabe vorgeschlagen.'));
  const actions=el('div','','actions left');
- for(const [label,accept] of [['Bestätigen',true],['Verwerfen',false]]){const b=taskButton(label,async()=>{if(proposalReviewBusy)return;proposalReviewBusy=true;b.disabled=true;try{await api('/api/voice/review',{id:p.id,accept,calendar_provider:calendar?.value||''});proposalCalendars.delete(p.id);proposalReviewBusy=false;b.blur();await updateProposalCount();await refreshView(location.hash.slice(1)||'overview')}finally{proposalReviewBusy=false;b.disabled=false}});if(accept)b.classList.add('primary');actions.append(b)}
+ for(const [label,accept] of [['Bestätigen',true],['Verwerfen',false]]){const b=taskButton(label,async()=>{if(proposalReviewBusy)return;proposalReviewBusy=true;b.disabled=true;try{await api('/api/voice/review',{id:p.id,accept,calendar_provider:calendar?.value||''});proposalCalendars.delete(p.id);proposalReviewBusy=false;b.blur();await updateProposalCount();await refreshView(location.hash.slice(1)||'overview')}catch(error){toast(error.message,true)}finally{proposalReviewBusy=false;b.disabled=false}});if(accept)b.classList.add('primary');actions.append(b)}
  card.append(actions);target.append(card)}
  }catch{}}
 

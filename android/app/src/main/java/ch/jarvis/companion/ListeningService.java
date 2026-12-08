@@ -167,6 +167,8 @@ public class ListeningService extends Service {
                     feedback.finish();
                     status="Antwort bereit · "+decision.optString("action");
                     if("assistant".equals(jobMode)&&running){String reply=decision.optString("reply");if(!reply.isEmpty())speak(base,reply);followUntil=SystemClock.elapsedRealtime()+30000;status="Ich höre weiter · 30 Sekunden";}
+                    if("silent".equals(jobMode)&&"calendar".equals(decision.optString("action"))
+                        &&"pending".equals(decision.optString("state")))notifyCalendarProposal(decision.optInt("proposal_id"));
                     keep=decision.optBoolean("keep_transcript");
                     if(!keep){file.delete();new File(file.getPath()+".session").delete();new File(file.getPath()+".receipt").delete();new File(file.getPath()+".mode").delete();new File(file.getPath()+".done").delete();}
                     return;
@@ -178,6 +180,23 @@ public class ListeningService extends Service {
         }catch(Exception e){status="Verarbeitung fehlgeschlagen · temporäre Aufnahme gelöscht: "+e.getMessage();}
         finally{if(!keep)deleteClip(file);feedback.finish();waiting=false;}
     }
+    private void notifyCalendarProposal(int id){
+        if(id<=0)return;
+        NotificationManager manager=getSystemService(NotificationManager.class);
+        manager.createNotificationChannel(new NotificationChannel("calendar-proposals",
+            "Jarvis Terminvorschläge",NotificationManager.IMPORTANCE_LOW));
+        Intent review=new Intent(this,MainActivity.class).putExtra("agenda_view","overview");
+        PendingIntent open=PendingIntent.getActivity(this,id,review,
+            PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
+        Notification notification=new Notification.Builder(this,"calendar-proposals")
+            .setSmallIcon(R.drawable.ic_jarvis)
+            .setContentTitle("Jarvis hat einen Terminvorschlag")
+            .setContentText("Tippen, um den Vorschlag zu prüfen.")
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setContentIntent(open).setAutoCancel(true).build();
+        manager.notify("calendar-proposal",id,notification);
+    }
+
     private boolean speakOnDevice(String text)throws Exception{
         if(!cueReady||cueVoice==null)return false;
         String id=java.util.UUID.randomUUID().toString();CountDownLatch done=new CountDownLatch(1);utterances.put(id,done);

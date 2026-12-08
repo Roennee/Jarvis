@@ -52,3 +52,16 @@ class VoiceActionsTests(unittest.TestCase):
     def test_bernese_date_words(self):
         self.assertIn('2026-11-16T14:00',calendar_slot('morn am 14i Training',REF)[0])
         self.assertIn('2026-11-15T14:00',calendar_slot('hüt um 14 Uhr',REF)[0])
+
+    def test_agreed_silent_appointment_suggests_outlook(self):
+        source='Wir treffen uns am Freitag um 14:30 Uhr zur Abnahme.'
+        decision=decide(source,'silent',self.model(action='calendar',title='Abnahme',evidence=source),'model',REF)
+        self.assertEqual(decision['action'],'calendar')
+        self.assertEqual(decision['start'],'2026-11-20T14:30:00+01:00')
+        self.assertEqual(decision['calendar_provider'],'microsoft')
+        self.assertEqual(decision['reply'],'')
+        self.assertNotIn('evidence',decision)
+
+    def test_alternative_times_and_invalid_date_require_clarification(self):
+        self.assertIsNone(calendar_slot('morgen um 14 Uhr oder um 15 Uhr',REF))
+        self.assertIsNone(calendar_slot('2026-11-31 um 14 Uhr',REF))
