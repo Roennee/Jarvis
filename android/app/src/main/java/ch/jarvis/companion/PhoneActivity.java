@@ -21,37 +21,73 @@ public class PhoneActivity extends Activity {
     private TextView reply;
     private EditText input;
     private SpeechRecognizer speech;
-    private Button speak;
+    private VoiceOrb speak;
+    private boolean listening, finalizing, sendSpeech, review, busy;
+    private int requestGeneration;
+    private boolean foreground;
     private TextClock clock;
     private static final int PAPER=Color.rgb(229,232,226), MUTED=Color.rgb(149,155,150);
 
     @Override public void onCreate(Bundle saved){super.onCreate(saved);home();}
-    @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);home();}
+    @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);}
     private int dp(int x){return Math.round(x*getResources().getDisplayMetrics().density);}
     private TextView text(String value,int size,int color){TextView v=new TextView(this);v.setText(value);v.setTextSize(size);v.setTextColor(color);v.setPadding(0,dp(10),0,dp(10));return v;}
-    private Button button(String label,Runnable action){Button b=new Button(this);b.setText(label);b.setAllCaps(false);b.setTextColor(PAPER);b.setOnClickListener(v->action.run());return b;}
     private void home(){
-        page=new LinearLayout(this);page.setOrientation(LinearLayout.VERTICAL);page.setPadding(dp(28),dp(18),dp(28),dp(18));page.setBackgroundColor(Color.rgb(13,16,15));
+        page=new LinearLayout(this);page.setOrientation(LinearLayout.VERTICAL);page.setGravity(Gravity.CENTER_HORIZONTAL);page.setPadding(dp(28),dp(18),dp(28),dp(18));page.setBackgroundColor(Color.rgb(13,16,15));
         page.setOnApplyWindowInsetsListener((v,i)->{if(Build.VERSION.SDK_INT>=30){android.graphics.Insets bars=i.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());v.setPadding(dp(28)+bars.left,dp(18)+bars.top,dp(28)+bars.right,dp(18)+bars.bottom);}else v.setPadding(dp(28)+i.getSystemWindowInsetLeft(),dp(18)+i.getSystemWindowInsetTop(),dp(28)+i.getSystemWindowInsetRight(),dp(18)+i.getSystemWindowInsetBottom());return i;});
         ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.addView(page);setContentView(scroll);
         TextView title=text("Jarvis",24,PAPER);title.setContentDescription("Jarvis. Lange drücken für Werkzeuge und Rückweg.");title.setOnLongClickListener(v->{tools();return true;});page.addView(title);
         clock=new TextClock(this);clock.setFormat24Hour("HH:mm");clock.setFormat12Hour("HH:mm");clock.setTextSize(64);clock.setTextColor(PAPER);page.addView(clock);
         TextClock date=new TextClock(this);date.setFormat24Hour("EEEE, d. MMMM");date.setFormat12Hour("EEEE, d. MMMM");date.setTextColor(MUTED);date.setTextSize(16);page.addView(date);
-        Space gap=new Space(this);page.addView(gap,new LinearLayout.LayoutParams(1,dp(35)));
-        page.addView(text("Was kann ich für dich tun?",25,PAPER));
         page.setFocusableInTouchMode(true);
-        input=new EditText(this);input.setTextColor(PAPER);input.setHintTextColor(MUTED);input.setHint("Zum Beispiel: Öffne Kamera");input.setMinLines(1);input.setMaxLines(4);input.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);page.addView(input);
-        page.addView(button("Erledigen",()->submit(input.getText().toString())));
-        speak=button("Sprechen",this::listen);page.addView(speak);
-        reply=text("Apps öffnen und Notizen speichern – auch ohne Laptop.",16,MUTED);reply.setTextIsSelectable(true);page.addView(reply);
-        page.addView(button("Jarvis-Gespräch",()->startActivity(new Intent(this,MainActivity.class))));
-        page.addView(text("Weniger Bildschirm. Mehr Leben.",13,MUTED));
-        if(!prefs().getBoolean("introduced",false)){
-            new AlertDialog.Builder(this).setTitle("Dein ruhiger Startbildschirm")
-                .setMessage("Tippe oder sprich: Öffne Kamera, Notiz: Milch kaufen, Zeige Notizen.\n\nDein versteckter Rückweg: Jarvis oben lange drücken. Dort findest du alle Apps, Einrichtung und den normalen Pixel-Startbildschirm.\n\nSprachtext wird vor dem Ausführen angezeigt. Das bisherige Jarvis-Gespräch benötigt weiterhin den Laptop.")
-                .setPositiveButton("Los geht’s",(d,w)->prefs().edit().putBoolean("introduced",true).apply()).show();
+        page.addView(new Space(this),new LinearLayout.LayoutParams(1,0,1));
+        speak=new VoiceOrb(this);
+        speak.setOnClickListener(v->voiceTap());
+        page.addView(speak,new LinearLayout.LayoutParams(dp(160),dp(160)));
+        input=new EditText(this);
+        input.setBackground(null);
+        input.setGravity(Gravity.CENTER);
+        input.setTextColor(PAPER);
+        input.setHintTextColor(MUTED);
+        input.setSingleLine(true);
+        input.setMinHeight(dp(48));
+        input.setContentDescription("Wunsch eingeben");
+        input.setOnFocusChangeListener((v,focused)->input.setHint(focused?"Schreib Jarvis …":""));
+        input.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEND);
+        input.setOnEditorActionListener((v,action,event)->{
+            if(action!=android.view.inputmethod.EditorInfo.IME_ACTION_SEND)return false;
+            if(!busy && speech==null)sendInput();
+            return true;
+        });
+        page.addView(input,new LinearLayout.LayoutParams(-1,-2));
+        reply=text("",16,MUTED);
+        reply.setGravity(Gravity.CENTER);
+        reply.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        page.addView(reply);
+        page.addView(new Space(this),new LinearLayout.LayoutParams(1,0,2));
+        page.requestFocus();
+        RoleManager roles=getSystemService(RoleManager.class);
+        if(!prefs().getBoolean("homeSetupOffered",false)&&roles!=null&&
+                roles.isRoleAvailable(RoleManager.ROLE_HOME)&&!roles.isRoleHeld(RoleManager.ROLE_HOME)){
+            prefs().edit().putBoolean("homeSetupOffered",true).apply();
+            new AlertDialog.Builder(this).setTitle("Jarvis als Startbildschirm")
+                .setMessage("Wähle Jarvis als Standard, damit dich die Home-Geste hierher bringt. Tippe unter den Kreis, um zu schreiben. Halte «Jarvis» gedrückt, um Werkzeuge zu öffnen.")
+                .setPositiveButton("Einrichten",(dialog,which)->launch(roles.createRequestRoleIntent(RoleManager.ROLE_HOME)))
+                .setNegativeButton("Später",null).show();
         }
     }
+
+    private void sendInput(){
+        String command=input.getText().toString();
+        input.setText("");
+        review=false;
+        getSystemService(android.view.inputmethod.InputMethodManager.class)
+            .hideSoftInputFromWindow(input.getWindowToken(),0);
+        page.requestFocus();
+        updateOrb();
+        submit(command);
+    }
+
     private android.content.SharedPreferences prefs(){return getSharedPreferences("phone",0);}
     void submit(String raw){
         String value=raw.trim();if(value.isEmpty())return;
@@ -70,7 +106,7 @@ public class PhoneActivity extends Activity {
         if(low.equals("telefon")){launch(new Intent(Intent.ACTION_DIAL));return;}
         if(low.equals("dateien")){launch(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE));return;}
         if(low.equals("einstellungen")){launch(new Intent(Settings.ACTION_SETTINGS));return;}
-        reply.setText("Für diesen Wunsch öffne das Jarvis-Gespräch. Lokal verstehe ich bisher: Öffne [App], Notiz: [Text], Zeige Notizen, Kamera, Telefon und Dateien.");
+        askJarvis(value);
     }
     private List<ResolveInfo> apps(){
         List<ResolveInfo> all=getPackageManager().queryIntentActivities(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER),0);
@@ -85,36 +121,145 @@ public class PhoneActivity extends Activity {
         if(matches.size()==1){launchApp(matches.get(0));return;}
         if(matches.isEmpty()){
             if(q.equals("kamera")||q.equals("telefon")||q.equals("dateien")||q.equals("einstellungen")){submit(q);return;}
-            reply.setText("Keine passende App gefunden. Versuche den angezeigten App-Namen.");return;
+            askJarvis("Öffne "+name);return;
         }chooseApps(matches);
     }
     private void chooseApps(List<ResolveInfo> list){String[] labels=new String[list.size()];for(int n=0;n<labels.length;n++)labels[n]=list.get(n).loadLabel(getPackageManager()).toString();
         new AlertDialog.Builder(this).setTitle("App auswählen").setItems(labels,(d,w)->launchApp(list.get(w))).setNegativeButton("Zurück",null).show();}
     private void launchApp(ResolveInfo app){launch(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setComponent(new ComponentName(app.activityInfo.packageName,app.activityInfo.name)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED));}
     private void launch(Intent intent){try{startActivity(intent);}catch(RuntimeException e){reply.setText("Diese Funktion ist auf dem Gerät nicht verfügbar.");}}
-    private void tools(){new AlertDialog.Builder(this).setTitle("Werkzeuge").setItems(new String[]{"Alle Apps","Lokale Notizen","Als Startbildschirm verwenden","Pixel-Startbildschirm wählen","Android-Einstellungen","Jarvis-Verbindung & Sprache","Notizen exportieren"},(d,w)->{
-        switch(w){case 0:chooseApps(apps());break;case 1:notes();break;case 2:RoleManager rm=getSystemService(RoleManager.class);if(rm!=null&&rm.isRoleAvailable(RoleManager.ROLE_HOME)&&!rm.isRoleHeld(RoleManager.ROLE_HOME))launch(rm.createRequestRoleIntent(RoleManager.ROLE_HOME));else launch(new Intent(Settings.ACTION_HOME_SETTINGS));break;case 3:launch(new Intent(Settings.ACTION_HOME_SETTINGS));break;case 4:launch(new Intent(Settings.ACTION_SETTINGS));break;case 5:launch(new Intent(this,VoiceSettingsActivity.class));break;case 6:exportNotes();break;}
+    private void tools(){new AlertDialog.Builder(this).setTitle("Werkzeuge").setItems(new String[]{"Alle Apps","Lokale Notizen","Als Startbildschirm verwenden","Pixel-Startbildschirm wählen","Android-Einstellungen","Jarvis-Verbindung & Sprache","Notizen exportieren","Offline-Befehle","Jarvis-Gespräch"},(d,w)->{
+        switch(w){case 0:chooseApps(apps());break;case 1:notes();break;case 2:RoleManager rm=getSystemService(RoleManager.class);if(rm!=null&&rm.isRoleAvailable(RoleManager.ROLE_HOME)&&!rm.isRoleHeld(RoleManager.ROLE_HOME))launch(rm.createRequestRoleIntent(RoleManager.ROLE_HOME));else launch(new Intent(Settings.ACTION_HOME_SETTINGS));break;case 3:launch(new Intent(Settings.ACTION_HOME_SETTINGS));break;case 4:launch(new Intent(Settings.ACTION_SETTINGS));break;case 5:launch(new Intent(this,VoiceSettingsActivity.class));break;case 6:exportNotes();break;case 7:offlineCommands();break;case 8:launch(new Intent(this,MainActivity.class));break;}
     }).setNegativeButton("Schliessen",null).show();}
     private String notesText(){StringBuilder out=new StringBuilder();try{JSONArray notes=new JSONArray(prefs().getString("notes","[]"));for(int i=notes.length()-1;i>=0;i--){JSONObject n=notes.getJSONObject(i);out.append(java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT,java.text.DateFormat.SHORT).format(new Date(n.getLong("time")))).append("\n").append(n.getString("text")).append("\n\n");}}catch(Exception e){return "Notizen konnten nicht gelesen werden.";}return out.length()==0?"Noch keine lokalen Notizen.":out.toString();}
     private void notes(){TextView content=text(notesText(),16,PAPER);content.setTextIsSelectable(true);content.setPadding(dp(22),dp(12),dp(22),dp(12));ScrollView scroll=new ScrollView(this);scroll.addView(content);new AlertDialog.Builder(this).setTitle("Notizen · auf diesem Handy").setView(scroll).setPositiveButton("Schliessen",null).setNeutralButton("Exportieren",(d,w)->exportNotes()).show();}
     private void exportNotes(){launch(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,notesText()),"Notizen sichern"));}
-    private void listen(){
-        if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},81);return;}
-        if(Build.VERSION.SDK_INT<31||!SpeechRecognizer.isOnDeviceRecognitionAvailable(this)){reply.setText("Lokale Spracherkennung ist nicht verfügbar. Bitte tippen oder das bestehende Jarvis-Gespräch verwenden.");return;}
-        try{
-            if(speech!=null)speech.destroy();speech=SpeechRecognizer.createOnDeviceSpeechRecognizer(this);
-            speech.setRecognitionListener(new RecognitionListener(){
-                public void onReadyForSpeech(Bundle b){speak.setText("Ich höre zu …");}
-                public void onBeginningOfSpeech(){} public void onRmsChanged(float v){} public void onBufferReceived(byte[] b){} public void onEndOfSpeech(){speak.setText("Sprechen");}
-                public void onError(int code){speak.setText("Sprechen");reply.setText("Spracherkennung nicht verfügbar ("+code+"). Prüfe das deutsche Offline-Sprachmodell oder tippe deinen Wunsch.");}
-                public void onResults(Bundle b){speak.setText("Sprechen");ArrayList<String> found=b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);if(found!=null&&!found.isEmpty()){input.setText(found.get(0));reply.setText("Bitte prüfen und auf Erledigen tippen.");}}
-                public void onPartialResults(Bundle b){} public void onEvent(int n,Bundle b){}
-            });
-            Intent request=new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM).putExtra(RecognizerIntent.EXTRA_LANGUAGE,"de-DE").putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE,true);
-            speech.startListening(request);
-        }catch(RuntimeException e){speak.setText("Sprechen");reply.setText("Lokales Mikrofon konnte nicht gestartet werden. Bitte tippen.");}
+    private void offlineCommands(){
+        new AlertDialog.Builder(this).setTitle("Offline-Befehle")
+            .setMessage("Öffne [App-Name] · Starte [App-Name]\nKamera · Telefon · Dateien · Einstellungen\nNotiz: Milch kaufen · Merke dir Milch kaufen\nZeige Notizen\n\nZum Schreiben unter den Kreis tippen. Sprachbefehle funktionieren offline, wenn Androids lokales deutsches Sprachmodell verfügbar ist.")
+            .setPositiveButton("Schliessen",null).show();
     }
-    @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] results){super.onRequestPermissionsResult(code,permissions,results);if(code==81){if(results.length>0&&results[0]==PackageManager.PERMISSION_GRANTED)listen();else reply.setText("Du kannst deinen Wunsch weiterhin eintippen.");}}
-    @Override protected void onPause(){if(speech!=null){speech.destroy();speech=null;}if(speak!=null)speak.setText("Sprechen");super.onPause();}
-    @Override public void onBackPressed(){home();}
+
+    private void askJarvis(String command){
+        if(busy)return;
+        final String base;
+        try{base=VoiceClient.base(this);}
+        catch(Exception e){reply.setText("Jarvis-Adresse fehlt. Halte «Jarvis» gedrückt und öffne Verbindung & Sprache.");return;}
+        if(command.length()>1200){reply.setText("Bitte kürze den Wunsch auf 1’200 Zeichen.");return;}
+
+        Map<String,List<ResolveInfo>> candidates=new LinkedHashMap<>();
+        for(ResolveInfo app:apps()){
+            String label=app.loadLabel(getPackageManager()).toString().trim();
+            if(!label.isEmpty()&&label.length()<=100){
+                candidates.computeIfAbsent(label,key->new ArrayList<>()).add(app);
+            }
+        }
+        List<String> names=new ArrayList<>(candidates.keySet());
+        if(names.size()>160){
+            String query=command.toLowerCase(Locale.GERMAN);
+            names.sort(Comparator.comparing(name->!query.contains(name.toLowerCase(Locale.GERMAN))));
+        }
+        JSONArray available=new JSONArray(names.subList(0,Math.min(160,names.size())));
+        int generation=++requestGeneration;
+        busy=true;
+        reply.setText("Jarvis denkt nach …");
+        updateOrb();
+        new Thread(()->{
+            try{
+                String token=VoiceClient.json(VoiceClient.request(base,"/api/status",null,"",10000)).getString("csrf");
+                JSONObject body=new JSONObject().put("text",command).put("apps",available);
+                JSONObject result=VoiceClient.json(VoiceClient.request(base,"/api/phone/interpret",body,token,95000));
+                runOnUiThread(()->{
+                    if(!foreground||requestGeneration!=generation)return;
+                    busy=false;updateOrb();
+                    String name=result.optString("app");
+                    List<ResolveInfo> matches=candidates.get(name);
+                    if("open".equals(result.optString("action"))&&matches!=null&&names.indexOf(name)<160){
+                        reply.setText("");
+                        if(matches.size()==1)launchApp(matches.get(0));else chooseApps(matches);
+                    }else reply.setText(result.optString("text","Ich konnte den Wunsch nicht eindeutig zuordnen."));
+                });
+            }catch(Exception e){
+                runOnUiThread(()->{
+                    if(!foreground||requestGeneration!=generation)return;
+                    busy=false;updateOrb();
+                    reply.setText("Jarvis konnte nicht antworten. Prüfe Tailscale und den Jarvis-Dienst auf dem Laptop. Offline-Befehle findest du durch langes Drücken auf «Jarvis».");
+                });
+            }
+        },"jarvis-phone-command").start();
+    }
+
+    private void voiceTap(){
+        if(busy)return;
+        if(review){sendInput();return;}
+        if(finalizing){sendSpeech=true;return;}
+        if(listening){
+            listening=false;finalizing=true;sendSpeech=true;updateOrb();
+            try{speech.stopListening();}
+            catch(RuntimeException e){resetVoice();reply.setText("Sprachaufnahme konnte nicht beendet werden.");}
+            return;
+        }
+        listen();
+    }
+    private void updateOrb(){speak.show(listening,finalizing||busy,review);}
+    private void resetVoice(){
+        SpeechRecognizer previous=speech;
+        speech=null;
+        listening=false;finalizing=false;sendSpeech=false;
+        if(previous!=null)previous.destroy();
+        updateOrb();
+    }
+    private void listen(){
+        if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},81);return;
+        }
+        if(Build.VERSION.SDK_INT<31||!SpeechRecognizer.isOnDeviceRecognitionAvailable(this)){
+            reply.setText("Lokale Spracherkennung fehlt. Tippe unter den Kreis, um zu schreiben.");return;
+        }
+        try{
+            SpeechRecognizer session=SpeechRecognizer.createOnDeviceSpeechRecognizer(this);
+            speech=session;
+            session.setRecognitionListener(new RecognitionListener(){
+                public void onReadyForSpeech(Bundle b){}
+                public void onBeginningOfSpeech(){}
+                public void onRmsChanged(float v){}
+                public void onBufferReceived(byte[] b){}
+                public void onEndOfSpeech(){if(speech==session){listening=false;finalizing=true;updateOrb();}}
+                public void onError(int code){
+                    if(speech!=session)return;
+                    resetVoice();reply.setText("Kein Sprachbefehl erkannt. Tippe erneut oder schreibe deinen Wunsch.");
+                }
+                public void onResults(Bundle b){
+                    if(speech!=session)return;
+                    boolean send=sendSpeech;
+                    resetVoice();
+                    ArrayList<String> found=b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+                    if(found==null||found.isEmpty())return;
+                    input.setText(found.get(0));
+                    if(send)sendInput();else{review=true;updateOrb();}
+                }
+                public void onPartialResults(Bundle b){}
+                public void onEvent(int n,Bundle b){}
+            });
+            reply.setText("");
+            listening=true;updateOrb();
+            session.startListening(new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE,"de-DE")
+                .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE,true));
+        }catch(RuntimeException e){resetVoice();reply.setText("Lokales Mikrofon konnte nicht gestartet werden.");}
+    }
+    @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] results){
+        super.onRequestPermissionsResult(code,permissions,results);
+        if(code==81 && results.length>0 && results[0]==PackageManager.PERMISSION_GRANTED)listen();
+    }
+    @Override protected void onResume(){super.onResume();foreground=true;}
+    @Override protected void onPause(){
+        foreground=false;requestGeneration++;busy=false;resetVoice();
+        super.onPause();
+    }
+    @Override public void onBackPressed(){
+        requestGeneration++;busy=false;review=false;resetVoice();
+        input.setText("");reply.setText("");page.requestFocus();
+    }
 }

@@ -911,6 +911,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send({'id':cid})
         if path == '/api/chat':
             return self.chat(b)
+        if path == '/api/phone/interpret':
+            return self.phone_interpret(b)
         if path == '/api/settings':
             model = text(b,'model',150)
             available = [x['name'] for x in ollama('/api/tags').get('models',[])]
@@ -1064,6 +1066,50 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/api/models/check':
             return self.send(check_models())
         return self.send({'error':'Nicht gefunden'},code=404)
+
+    def phone_interpret(self, body):
+        command = text(body, 'text', 1200)
+        apps = body.get('apps')
+        if not isinstance(apps, list) or len(apps) > 160 or any(
+                not isinstance(app, str) or not 0 < len(app) <= 100 for app in apps):
+            raise ValueError('Ungültige App-Liste')
+        if not MODEL_LOCK.acquire(blocking=False):
+            return self.send({'error': 'Jarvis ist gerade beschäftigt.'}, code=409)
+        try:
+            schema = {'type': 'object', 'properties': {
+                'action': {'enum': ['open', 'answer']},
+                'app': {'type': 'string'},
+                'text': {'type': 'string'},
+            }, 'required': ['action', 'app', 'text'], 'additionalProperties': False}
+            result = ollama('/api/chat', dict(model=settings()['model'], stream=False,
+                think=False, format=schema, options={'num_ctx': 4096, 'num_predict': 180, 'temperature': 0},
+                messages=[
+                    {'role': 'system', 'content':
+                     'Du bist Jarvis auf einem Schweizer Handy. Verstehe auch Dialekt. '
+                     'Nur wenn der Wunsch klar eine passende App öffnen oder aufrufen will, '
+                     'wähle open mit dem exakten App-Namen aus der Liste. '
+                     'Bei mehreren ähnlich passenden Apps, Fragen, Verneinungen und fehlenden '
+                     'Apps wähle answer und antworte kurz auf Deutsch. '
+                     'Behaupte nicht, Aktionen ausgeführt zu haben.'},
+                    {'role': 'user', 'content': json.dumps({
+                        'wunsch': command, 'installierte_apps': apps}, ensure_ascii=False)},
+                ]), timeout=90)
+            try:
+                action = json.loads(result['message']['content'])
+                if not isinstance(action, dict):
+                    raise ValueError()
+                if action.get('action') == 'open' and action.get('app') in apps:
+                    return self.send({'action': 'open', 'app': action['app']})
+                answer = action.get('text')
+                if action.get('action') == 'answer' and isinstance(answer, str) and answer.strip():
+                    return self.send({'action': 'answer', 'text': answer.strip()[:600]})
+            except (KeyError, ValueError, TypeError):
+                pass
+            return self.send({'action': 'answer', 'text': 'Ich konnte den Wunsch nicht eindeutig zuordnen.'})
+        except urllib.error.URLError:
+            return self.send({'error': 'Das lokale Modell auf dem Laptop ist nicht erreichbar.'}, code=502)
+        finally:
+            MODEL_LOCK.release()
 
     def chat(self,b):
         content = text(b,'text',6000)
