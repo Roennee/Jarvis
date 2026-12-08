@@ -20,7 +20,7 @@ public class PhoneActivity extends Activity {
     private LinearLayout page;
     private TextView reply;
     private EditText input;
-    private SpeechRecognizer speech;
+    private SpeechRecognizer speech, downloadRecognizer;
     private VoiceOrb speak;
     private boolean listening, finalizing, sendSpeech, review, busy;
     private int requestGeneration;
@@ -106,7 +106,7 @@ public class PhoneActivity extends Activity {
         if(low.equals("telefon")){launch(new Intent(Intent.ACTION_DIAL));return;}
         if(low.equals("dateien")){launch(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE));return;}
         if(low.equals("einstellungen")){launch(new Intent(Settings.ACTION_SETTINGS));return;}
-        askJarvis(value);
+        if(!matchInstalledApp(value))askJarvis(value);
     }
     private List<ResolveInfo> apps(){
         List<ResolveInfo> all=getPackageManager().queryIntentActivities(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER),0);
@@ -115,6 +115,7 @@ public class PhoneActivity extends Activity {
     }
     private void openApp(String name){
         if(name.isEmpty()){reply.setText("Welche App möchtest du öffnen?");return;}
+        if(matchInstalledApp(name))return;
         String q=name.toLowerCase(Locale.GERMAN);List<ResolveInfo> exact=new ArrayList<>(),partial=new ArrayList<>();
         for(ResolveInfo a:apps()){String label=a.loadLabel(getPackageManager()).toString().toLowerCase(Locale.GERMAN);if(label.equals(q))exact.add(a);else if(label.contains(q))partial.add(a);}
         List<ResolveInfo> matches=exact.isEmpty()?partial:exact;
@@ -123,6 +124,17 @@ public class PhoneActivity extends Activity {
             if(q.equals("kamera")||q.equals("telefon")||q.equals("dateien")||q.equals("einstellungen")){submit(q);return;}
             askJarvis("Öffne "+name);return;
         }chooseApps(matches);
+    }
+    private boolean matchInstalledApp(String name){
+        List<ResolveInfo> installed=apps();
+        List<String> labels=new ArrayList<>();
+        for(ResolveInfo app:installed)labels.add(app.loadLabel(getPackageManager()).toString());
+        List<ResolveInfo> matches=new ArrayList<>();
+        for(int index:AppNameMatcher.best(name,labels))matches.add(installed.get(index));
+        if(matches.isEmpty())return false;
+        reply.setText("");
+        if(matches.size()==1)launchApp(matches.get(0));else chooseApps(matches);
+        return true;
     }
     private void chooseApps(List<ResolveInfo> list){String[] labels=new String[list.size()];for(int n=0;n<labels.length;n++)labels[n]=list.get(n).loadLabel(getPackageManager()).toString();
         new AlertDialog.Builder(this).setTitle("App auswählen").setItems(labels,(d,w)->launchApp(list.get(w))).setNegativeButton("Zurück",null).show();}
@@ -139,7 +151,7 @@ public class PhoneActivity extends Activity {
     private void exportNotes(){launch(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,notesText()),"Notizen sichern"));}
     private void offlineCommands(){
         new AlertDialog.Builder(this).setTitle("Offline-Befehle")
-            .setMessage("Öffne [App-Name] · Starte [App-Name]\nKamera · Telefon · Dateien · Einstellungen\nNotiz: Milch kaufen · Merke dir Milch kaufen\nZeige Notizen\n\nZum Schreiben unter den Kreis tippen. Sprachbefehle funktionieren offline, wenn Androids lokales deutsches Sprachmodell verfügbar ist.")
+            .setMessage("App-Namen direkt eingeben: ChatGPT · Spotify · Spotfiy\nKamera · Telefon · Dateien · Einstellungen\nNotiz: Milch kaufen · Merke dir Milch kaufen\nZeige Notizen\n\nZum Schreiben unter den Kreis tippen. Sprachbefehle funktionieren offline, wenn Androids lokales deutsches Sprachmodell verfügbar ist.")
             .setPositiveButton("Schliessen",null).show();
     }
 
@@ -230,7 +242,16 @@ public class PhoneActivity extends Activity {
                 public void onEndOfSpeech(){if(speech==session){listening=false;finalizing=true;updateOrb();}}
                 public void onError(int code){
                     if(speech!=session)return;
-                    resetVoice();reply.setText("Kein Sprachbefehl erkannt. Tippe erneut oder schreibe deinen Wunsch.");
+                    resetVoice();
+                    if(code==SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE){
+                        reply.setText("Das deutsche Offline-Sprachpaket fehlt.");
+                        new AlertDialog.Builder(PhoneActivity.this).setTitle("Deutsch offline einrichten")
+                            .setMessage("Android braucht einmal Internet, um das Sprachpaket zu laden. Die Aufnahme selbst wird lokal erkannt.")
+                            .setPositiveButton("Laden",(dialog,which)->downloadGerman())
+                            .setNegativeButton("Später",null).show();
+                    }else if(code==SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED){
+                        reply.setText("Dieser lokale Sprachdienst unterstützt Deutsch nicht.");
+                    }else reply.setText("Kein Sprachbefehl erkannt. Tippe erneut oder schreibe deinen Wunsch.");
                 }
                 public void onResults(Bundle b){
                     if(speech!=session)return;
@@ -246,12 +267,49 @@ public class PhoneActivity extends Activity {
             });
             reply.setText("");
             listening=true;updateOrb();
-            session.startListening(new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                .putExtra(RecognizerIntent.EXTRA_LANGUAGE,"de-DE")
-                .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE,true));
+            session.startListening(germanSpeechIntent());
         }catch(RuntimeException e){resetVoice();reply.setText("Lokales Mikrofon konnte nicht gestartet werden.");}
     }
+    private Intent germanSpeechIntent(){
+        return new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE,"de-DE")
+            .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE,true);
+    }
+    private void downloadGerman(){
+        if(Build.VERSION.SDK_INT<33){
+            reply.setText("Lade Deutsch in Androids Einstellungen für Offline-Spracherkennung.");
+            return;
+        }
+        closeDownload();
+        try{
+            SpeechRecognizer downloader=SpeechRecognizer.createOnDeviceSpeechRecognizer(this);
+            downloadRecognizer=downloader;
+            reply.setText("Android lädt Deutsch. Tippe danach wieder auf das Mikrofon.");
+            if(Build.VERSION.SDK_INT>=34){
+                downloader.triggerModelDownload(germanSpeechIntent(),getMainExecutor(),new ModelDownloadListener(){
+                    public void onProgress(int percent){}
+                    public void onSuccess(){finishDownload(downloader,"Deutsch ist bereit. Tippe auf das Mikrofon.");}
+                    public void onScheduled(){finishDownload(downloader,"Android hat den Download eingeplant. Versuche es später erneut.");}
+                    public void onError(int error){finishDownload(downloader,"Download fehlgeschlagen. Prüfe die Internetverbindung und das deutsche Offline-Sprachpaket in Android.");}
+                });
+            }else downloader.triggerModelDownload(germanSpeechIntent());
+        }catch(RuntimeException e){
+            closeDownload();
+            reply.setText("Android konnte den Download nicht starten. Lade Deutsch in den Einstellungen für Offline-Spracherkennung.");
+        }
+    }
+    private void finishDownload(SpeechRecognizer downloader,String message){
+        if(downloadRecognizer!=downloader)return;
+        closeDownload();
+        reply.setText(message);
+    }
+    private void closeDownload(){
+        SpeechRecognizer previous=downloadRecognizer;
+        downloadRecognizer=null;
+        if(previous!=null)previous.destroy();
+    }
+    @Override protected void onDestroy(){closeDownload();super.onDestroy();}
     @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] results){
         super.onRequestPermissionsResult(code,permissions,results);
         if(code==81 && results.length>0 && results[0]==PackageManager.PERMISSION_GRANTED)listen();
