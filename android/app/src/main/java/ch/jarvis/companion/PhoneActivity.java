@@ -106,7 +106,27 @@ public class PhoneActivity extends Activity {
         if(low.equals("telefon")){launch(new Intent(Intent.ACTION_DIAL));return;}
         if(low.equals("dateien")){launch(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE));return;}
         if(low.equals("einstellungen")){launch(new Intent(Settings.ACTION_SETTINGS));return;}
+        if(low.matches("termin(?:[:\\s].*)?")){openOfflineAppointment(value);return;}
         if(!matchInstalledApp(value))askJarvis(value);
+    }
+    private void openOfflineAppointment(String command){
+        OfflineAppointment draft=OfflineAppointment.parse(command,java.time.ZonedDateTime.now());
+        if(draft==null){
+            input.setText(command);
+            reply.setText("Gib einen zukünftigen Zeitpunkt und einen Titel an. Beispiel: Termin nächsten Samstag 17:30 Training mit Anja.");
+            return;
+        }
+        Intent editor=new Intent(Intent.ACTION_INSERT,android.provider.CalendarContract.Events.CONTENT_URI)
+            .putExtra(android.provider.CalendarContract.Events.TITLE,draft.title)
+            .putExtra(android.provider.CalendarContract.EXTRA_EVENT_BEGIN_TIME,draft.start.toInstant().toEpochMilli())
+            .putExtra(android.provider.CalendarContract.EXTRA_EVENT_END_TIME,draft.start.plusMinutes(30).toInstant().toEpochMilli());
+        try{
+            reply.setText("");
+            startActivity(editor);
+        }catch(ActivityNotFoundException e){
+            input.setText(command);
+            reply.setText("Keine Kalender-App zum Anlegen des Termins verfügbar.");
+        }
     }
     private List<ResolveInfo> apps(){
         List<ResolveInfo> all=getPackageManager().queryIntentActivities(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER),0);
@@ -151,7 +171,7 @@ public class PhoneActivity extends Activity {
     private void exportNotes(){launch(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,notesText()),"Notizen sichern"));}
     private void offlineCommands(){
         new AlertDialog.Builder(this).setTitle("Offline-Befehle")
-            .setMessage("App-Namen direkt eingeben: ChatGPT · Spotify · Spotfiy\nKamera · Telefon · Dateien · Einstellungen\nNotiz: Milch kaufen · Merke dir Milch kaufen\nZeige Notizen\n\nZum Schreiben unter den Kreis tippen. Sprachbefehle funktionieren offline, wenn Androids lokales deutsches Sprachmodell verfügbar ist.")
+            .setMessage("App-Namen direkt eingeben: ChatGPT · Spotify · Spotfiy\nKamera · Telefon · Dateien · Einstellungen\nNotiz: Milch kaufen · Merke dir Milch kaufen\nZeige Notizen\nTermin nächsten Samstag 17:30 Training mit Anja\n\nZum Schreiben unter den Kreis tippen. Sprachbefehle funktionieren offline, wenn Androids lokales deutsches Sprachmodell verfügbar ist.")
             .setPositiveButton("Schliessen",null).show();
     }
 
