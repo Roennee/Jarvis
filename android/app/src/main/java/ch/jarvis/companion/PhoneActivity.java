@@ -18,6 +18,8 @@ import org.json.*;
 /** A local-first home screen. No server or microphone is started at launch. */
 public class PhoneActivity extends Activity {
     private LinearLayout page;
+    private ImageView wallpaper;
+    private static final int PICK_WALLPAPER=82;
     private TextView reply;
     private EditText input;
     private SpeechRecognizer speech, downloadRecognizer;
@@ -33,9 +35,18 @@ public class PhoneActivity extends Activity {
     private int dp(int x){return Math.round(x*getResources().getDisplayMetrics().density);}
     private TextView text(String value,int size,int color){TextView v=new TextView(this);v.setText(value);v.setTextSize(size);v.setTextColor(color);v.setPadding(0,dp(10),0,dp(10));return v;}
     private void home(){
-        page=new LinearLayout(this);page.setOrientation(LinearLayout.VERTICAL);page.setGravity(Gravity.CENTER_HORIZONTAL);page.setPadding(dp(28),dp(18),dp(28),dp(18));page.setBackgroundColor(Color.rgb(13,16,15));
+        page=new LinearLayout(this);page.setOrientation(LinearLayout.VERTICAL);page.setGravity(Gravity.CENTER_HORIZONTAL);page.setPadding(dp(28),dp(18),dp(28),dp(18));
         page.setOnApplyWindowInsetsListener((v,i)->{if(Build.VERSION.SDK_INT>=30){android.graphics.Insets bars=i.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());v.setPadding(dp(28)+bars.left,dp(18)+bars.top,dp(28)+bars.right,dp(18)+bars.bottom);}else v.setPadding(dp(28)+i.getSystemWindowInsetLeft(),dp(18)+i.getSystemWindowInsetTop(),dp(28)+i.getSystemWindowInsetRight(),dp(18)+i.getSystemWindowInsetBottom());return i;});
-        ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.addView(page);setContentView(scroll);
+        ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.addView(page);
+        FrameLayout background=new FrameLayout(this);
+        background.setBackgroundColor(Color.rgb(13,16,15));
+        wallpaper=new ImageView(this);
+        wallpaper.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        wallpaper.setAlpha(.48f);
+        wallpaper.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        background.addView(wallpaper,new FrameLayout.LayoutParams(-1,-1));
+        background.addView(scroll,new FrameLayout.LayoutParams(-1,-1));
+        setContentView(background);
         TextView title=text("Jarvis",24,PAPER);title.setContentDescription("Jarvis. Lange drücken für Werkzeuge und Rückweg.");title.setOnLongClickListener(v->{tools();return true;});page.addView(title);
         clock=new TextClock(this);clock.setFormat24Hour("HH:mm");clock.setFormat12Hour("HH:mm");clock.setTextSize(64);clock.setTextColor(PAPER);page.addView(clock);
         TextClock date=new TextClock(this);date.setFormat24Hour("EEEE, d. MMMM");date.setFormat12Hour("EEEE, d. MMMM");date.setTextColor(MUTED);date.setTextSize(16);page.addView(date);
@@ -66,6 +77,7 @@ public class PhoneActivity extends Activity {
         page.addView(reply);
         page.addView(new Space(this),new LinearLayout.LayoutParams(1,0,2));
         page.requestFocus();
+        updateWallpaper();
         RoleManager roles=getSystemService(RoleManager.class);
         if(!prefs().getBoolean("homeSetupOffered",false)&&roles!=null&&
                 roles.isRoleAvailable(RoleManager.ROLE_HOME)&&!roles.isRoleHeld(RoleManager.ROLE_HOME)){
@@ -160,12 +172,62 @@ public class PhoneActivity extends Activity {
         new AlertDialog.Builder(this).setTitle("App auswählen").setItems(labels,(d,w)->launchApp(list.get(w))).setNegativeButton("Zurück",null).show();}
     private void launchApp(ResolveInfo app){launch(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setComponent(new ComponentName(app.activityInfo.packageName,app.activityInfo.name)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED));}
     private void launch(Intent intent){try{startActivity(intent);}catch(RuntimeException e){reply.setText("Diese Funktion ist auf dem Gerät nicht verfügbar.");}}
-    private void tools(){new AlertDialog.Builder(this).setTitle("Werkzeuge").setItems(new String[]{"Alle Apps","Lokale Notizen","Als Startbildschirm verwenden","Pixel-Startbildschirm wählen","Android-Einstellungen","Jarvis-Verbindung & Sprache","Notizen exportieren","Offline-Befehle","Jarvis-Gespräch","Still zuhören aktivieren","Zuhören stoppen","Vorschläge prüfen"},(d,w)->{
+    private void tools(){new AlertDialog.Builder(this).setTitle("Werkzeuge").setItems(new String[]{"Alle Apps","Lokale Notizen","Als Startbildschirm verwenden","Pixel-Startbildschirm wählen","Android-Einstellungen","Jarvis-Verbindung & Sprache","Notizen exportieren","Offline-Befehle","Jarvis-Gespräch","Still zuhören aktivieren","Zuhören stoppen","Vorschläge prüfen","Hintergrundbild"},(d,w)->{
         switch(w){case 0:chooseApps(apps());break;case 1:notes();break;case 2:RoleManager rm=getSystemService(RoleManager.class);if(rm!=null&&rm.isRoleAvailable(RoleManager.ROLE_HOME)&&!rm.isRoleHeld(RoleManager.ROLE_HOME))launch(rm.createRequestRoleIntent(RoleManager.ROLE_HOME));else launch(new Intent(Settings.ACTION_HOME_SETTINGS));break;case 3:launch(new Intent(Settings.ACTION_HOME_SETTINGS));break;case 4:launch(new Intent(Settings.ACTION_SETTINGS));break;case 5:launch(new Intent(this,VoiceSettingsActivity.class));break;case 6:exportNotes();break;case 7:offlineCommands();break;case 8:launch(new Intent(this,MainActivity.class));break;
         case 9:launch(new Intent(this,VoiceSettingsActivity.class).putExtra("listen_mode","silent"));break;
         case 10:stopService(new Intent(this,ListeningService.class));break;
-        case 11:launch(new Intent(this,MainActivity.class).putExtra("agenda_view","overview"));break;}
+        case 11:launch(new Intent(this,MainActivity.class).putExtra("agenda_view","overview"));break;
+        case 12:wallpaperOptions();break;}
     }).setNegativeButton("Schliessen",null).show();}
+    private void wallpaperOptions(){
+        new AlertDialog.Builder(this).setTitle("Hintergrundbild")
+            .setItems(new String[]{"Foto auswählen","Dunkler Hintergrund"},(dialog,choice)->{
+                if(choice==0){
+                    Intent picker=new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                        .addCategory(Intent.CATEGORY_OPENABLE).setType("image/*");
+                    try{startActivityForResult(picker,PICK_WALLPAPER);}
+                    catch(ActivityNotFoundException e){reply.setText("Die Fotoauswahl ist nicht verfügbar.");}
+                }else{
+                    replaceWallpaper(null);
+                    updateWallpaper();
+                }
+            }).show();
+    }
+    private void replaceWallpaper(String next){
+        String previous=prefs().getString("wallpaper",null);
+        prefs().edit().putString("wallpaper",next).apply();
+        if(previous!=null&&!previous.equals(next)){
+            try{getContentResolver().releasePersistableUriPermission(Uri.parse(previous),Intent.FLAG_GRANT_READ_URI_PERMISSION);}
+            catch(SecurityException ignored){}
+        }
+    }
+    private void updateWallpaper(){
+        String saved=prefs().getString("wallpaper",null);
+        wallpaper.setImageDrawable(null);
+        if(saved==null)return;
+        try{wallpaper.setImageDrawable(decodeWallpaper(Uri.parse(saved)));}
+        catch(java.io.IOException|RuntimeException e){reply.setText("Das Hintergrundbild ist nicht verfügbar.");}
+    }
+    private android.graphics.drawable.Drawable decodeWallpaper(Uri uri)throws java.io.IOException{
+        return android.graphics.ImageDecoder.decodeDrawable(
+            android.graphics.ImageDecoder.createSource(getContentResolver(),uri),(decoder,info,source)->{
+                int size=Math.max(info.getSize().getWidth(),info.getSize().getHeight());
+                decoder.setTargetSampleSize(Math.max(1,(size+1599)/1600));
+            });
+    }
+    @Override protected void onActivityResult(int request,int result,Intent data){
+        super.onActivityResult(request,result,data);
+        if(request!=PICK_WALLPAPER||result!=RESULT_OK||data==null||data.getData()==null)return;
+        Uri uri=data.getData();
+        try{
+            android.graphics.drawable.Drawable photo=decodeWallpaper(uri);
+            getContentResolver().takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            replaceWallpaper(uri.toString());
+            wallpaper.setImageDrawable(photo);
+            reply.setText("");
+        }catch(java.io.IOException|RuntimeException e){reply.setText("Das Foto konnte nicht als Hintergrund geöffnet werden.");}
+    }
+
     private String notesText(){StringBuilder out=new StringBuilder();try{JSONArray notes=new JSONArray(prefs().getString("notes","[]"));for(int i=notes.length()-1;i>=0;i--){JSONObject n=notes.getJSONObject(i);out.append(java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT,java.text.DateFormat.SHORT).format(new Date(n.getLong("time")))).append("\n").append(n.getString("text")).append("\n\n");}}catch(Exception e){return "Notizen konnten nicht gelesen werden.";}return out.length()==0?"Noch keine lokalen Notizen.":out.toString();}
     private void notes(){TextView content=text(notesText(),16,PAPER);content.setTextIsSelectable(true);content.setPadding(dp(22),dp(12),dp(22),dp(12));ScrollView scroll=new ScrollView(this);scroll.addView(content);new AlertDialog.Builder(this).setTitle("Notizen · auf diesem Handy").setView(scroll).setPositiveButton("Schliessen",null).setNeutralButton("Exportieren",(d,w)->exportNotes()).show();}
     private void exportNotes(){launch(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,notesText()),"Notizen sichern"));}
