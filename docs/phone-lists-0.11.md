@@ -16,3 +16,12 @@
 - Listen und Notizen bleiben lokal auf dem Handy. Keine automatische Synchronisation
   mit Outlook/Microsoft To Do oder Laptop. Notizen weiterhin exportierbar.
 - Paketname bleibt ch.jarvis.phone. APK nur mit bestehender Signatur verteilen.
+
+## Prüfung am 9. Dezember 2026
+
+APK-Build und JVM-Tests erfolgreich. 15 Android-Instrumentierungstests auf API 35
+bestanden, einschliesslich vier PocketStore-Tests für Migration, gezieltes Löschen,
+Erledigt-Zustand und Schutz vor Überschreiben fehlerhafter Daten. Signaturfingerprint
+stimmt mit CI-Build 0.10.3 überein. Kein physischer Pixel-Test. Der separate
+Laptop-Sprach-Roundtrip scheitert weiterhin wie bereits vor dieser Änderung mit
+StopIteration in tests/speech_roundtrip.py:26; nicht durch diese Änderung behoben.
