@@ -113,6 +113,13 @@ public class PhoneActivity extends Activity {
             }catch(Exception e){reply.setText("Notiz konnte nicht gespeichert werden.");}return;
         }
         if(low.equals("notizen")||low.equals("zeige notizen")||low.equals("meine notizen")){notes();return;}
+        if(low.equals("listen")||low.equals("zeige listen")){collections();return;}
+        ListCommand listCommand=ListCommand.parse(value);
+        if(listCommand!=null){
+            if(listCommand.show)showList(listCommand.list);else addListItem(listCommand.list,listCommand.text);
+            return;
+        }
+        if(low.startsWith("auf die liste ")||low.startsWith("auf liste ")){chooseList(value.replaceFirst("(?iu)^auf (?:die )?liste ",""));return;}
         if(low.startsWith("öffne ")||low.startsWith("oeffne ")||low.startsWith("starte ")){openApp(value.substring(value.indexOf(' ')+1).trim());return;}
         if(low.equals("kamera")){launch(new Intent("android.media.action.STILL_IMAGE_CAMERA"));return;}
         if(low.equals("telefon")){launch(new Intent(Intent.ACTION_DIAL));return;}
@@ -172,13 +179,55 @@ public class PhoneActivity extends Activity {
         new AlertDialog.Builder(this).setTitle("App auswählen").setItems(labels,(d,w)->launchApp(list.get(w))).setNegativeButton("Zurück",null).show();}
     private void launchApp(ResolveInfo app){launch(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setComponent(new ComponentName(app.activityInfo.packageName,app.activityInfo.name)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED));}
     private void launch(Intent intent){try{startActivity(intent);}catch(RuntimeException e){reply.setText("Diese Funktion ist auf dem Gerät nicht verfügbar.");}}
-    private void tools(){new AlertDialog.Builder(this).setTitle("Werkzeuge").setItems(new String[]{"Alle Apps","Lokale Notizen","Als Startbildschirm verwenden","Pixel-Startbildschirm wählen","Android-Einstellungen","Jarvis-Verbindung & Sprache","Notizen exportieren","Offline-Befehle","Jarvis-Gespräch","Still zuhören aktivieren","Zuhören stoppen","Vorschläge prüfen","Hintergrundbild"},(d,w)->{
-        switch(w){case 0:chooseApps(apps());break;case 1:notes();break;case 2:RoleManager rm=getSystemService(RoleManager.class);if(rm!=null&&rm.isRoleAvailable(RoleManager.ROLE_HOME)&&!rm.isRoleHeld(RoleManager.ROLE_HOME))launch(rm.createRequestRoleIntent(RoleManager.ROLE_HOME));else launch(new Intent(Settings.ACTION_HOME_SETTINGS));break;case 3:launch(new Intent(Settings.ACTION_HOME_SETTINGS));break;case 4:launch(new Intent(Settings.ACTION_SETTINGS));break;case 5:launch(new Intent(this,VoiceSettingsActivity.class));break;case 6:exportNotes();break;case 7:offlineCommands();break;case 8:launch(new Intent(this,MainActivity.class));break;
-        case 9:launch(new Intent(this,VoiceSettingsActivity.class).putExtra("listen_mode","silent"));break;
-        case 10:stopService(new Intent(this,ListeningService.class));break;
-        case 11:launch(new Intent(this,MainActivity.class).putExtra("agenda_view","overview"));break;
-        case 12:wallpaperOptions();break;}
-    }).setNegativeButton("Schliessen",null).show();}
+    private void tools(){
+        new AlertDialog.Builder(this).setTitle("Jarvis").setItems(new String[]{"Notizen & Listen",ListeningService.active?"Zuhören stoppen":"Still zuhören","Vorschläge","Einstellungen"},(d,w)->{
+            switch(w){case 0:collections();break;case 1:if(ListeningService.active)stopService(new Intent(this,ListeningService.class));else launch(new Intent(this,VoiceSettingsActivity.class).putExtra("listen_mode","silent"));break;
+            case 2:launch(new Intent(this,MainActivity.class).putExtra("agenda_view","overview"));break;case 3:phoneSettings();break;}
+        }).setNegativeButton("Schliessen",null).show();
+    }
+    private void phoneSettings(){
+        new AlertDialog.Builder(this).setTitle("Einstellungen").setItems(new String[]{"Verbindung & Sprache","Hintergrundbild","Startbildschirm wechseln","Alle Apps · Rückweg","Hilfe & weitere Funktionen"},(d,w)->{
+            switch(w){case 0:launch(new Intent(this,VoiceSettingsActivity.class));break;case 1:wallpaperOptions();break;
+            case 2:RoleManager rm=getSystemService(RoleManager.class);if(rm!=null&&rm.isRoleAvailable(RoleManager.ROLE_HOME)&&!rm.isRoleHeld(RoleManager.ROLE_HOME))launch(rm.createRequestRoleIntent(RoleManager.ROLE_HOME));else launch(new Intent(Settings.ACTION_HOME_SETTINGS));break;
+            case 3:chooseApps(apps());break;case 4:moreTools();break;}
+        }).setNegativeButton("Zurück",(d,w)->tools()).show();
+    }
+    private void moreTools(){new AlertDialog.Builder(this).setTitle("Weitere Funktionen").setItems(new String[]{"Befehle","Jarvis-Gespräch","Android-Einstellungen"},(d,w)->{if(w==0)offlineCommands();else if(w==1)launch(new Intent(this,MainActivity.class));else launch(new Intent(Settings.ACTION_SETTINGS));}).setNegativeButton("Zurück",(d,w)->phoneSettings()).show();}
+    private PocketStore pocket(){return new PocketStore(prefs());}
+    private void storageError(){reply.setText("Daten konnten nicht gelesen oder gespeichert werden. Bitte erneut versuchen. Bestehende Daten werden nicht ersetzt.");}
+    private void collections(){
+        try{List<String> lists=pocket().names();List<String> labels=new ArrayList<>();labels.add("Notizen");labels.addAll(lists);
+            new AlertDialog.Builder(this).setTitle("Notizen & Listen").setItems(labels.toArray(new String[0]),(d,w)->{if(w==0)notes();else showList(lists.get(w-1));})
+                .setNeutralButton("Neue Liste",(d,w)->{EditText name=new EditText(this);name.setHint("Listenname");AlertDialog create=new AlertDialog.Builder(this).setTitle("Neue Liste").setView(name).setPositiveButton("Erstellen",null).setNegativeButton("Abbrechen",null).create();create.setOnShowListener(v->create.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(b->{try{String n=ListCommand.name(name.getText().toString());pocket().create(n);create.dismiss();showList(n);}catch(Exception e){name.setError("Bitte einen Namen mit 1–60 Zeichen eingeben.");}}));create.show();}).setNegativeButton("Schliessen",null).show();
+        }catch(Exception e){storageError();}
+    }
+    private void chooseList(String body){
+        if(body.trim().isEmpty()){collections();return;}
+        try{List<String> lists=pocket().names();new AlertDialog.Builder(this).setTitle("Auf welche Liste?").setMessage(null).setItems(lists.toArray(new String[0]),(d,w)->addListItem(lists.get(w),body)).setNegativeButton("Abbrechen",null).show();}catch(Exception e){storageError();}
+    }
+    private void addListItem(String name,String body){
+        try{if(body.trim().isEmpty())return;pocket().add(name,body.trim());reply.setText("Auf «"+ListCommand.name(name)+"»: "+body.trim());}catch(Exception e){storageError();}
+    }
+    private LinearLayout rowsView(){LinearLayout rows=new LinearLayout(this);rows.setOrientation(LinearLayout.VERTICAL);rows.setPadding(dp(18),dp(8),dp(18),dp(8));return rows;}
+    private void showList(String name){
+        try{JSONArray entries=pocket().items(name);LinearLayout rows=rowsView();
+            if(entries.length()==0)rows.addView(text("Noch keine Einträge.",16,MUTED));
+            final AlertDialog[] dialog=new AlertDialog[1];
+            for(int i=0;i<entries.length();i++){
+                JSONObject item=entries.getJSONObject(i);String id=item.getString("id"),body=item.getString("text");boolean done=item.optBoolean("done");
+                LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.CENTER_VERTICAL);
+                CheckBox check=new CheckBox(this);check.setText(body);check.setTextColor(PAPER);check.setChecked(done);check.setMinHeight(dp(48));
+                if(done)check.setPaintFlags(check.getPaintFlags()|android.graphics.Paint.STRIKE_THRU_TEXT_FLAG);
+                check.setOnCheckedChangeListener((v,checked)->{try{pocket().item(name,id,false,checked);check.setPaintFlags(checked?check.getPaintFlags()|android.graphics.Paint.STRIKE_THRU_TEXT_FLAG:check.getPaintFlags()&~android.graphics.Paint.STRIKE_THRU_TEXT_FLAG);}catch(Exception e){dialog[0].dismiss();storageError();}});
+                row.addView(check,new LinearLayout.LayoutParams(0,-2,1));
+                Button remove=new Button(this);remove.setText("×");remove.setContentDescription("Eintrag löschen: "+body);remove.setMinWidth(dp(48));remove.setOnClickListener(v->new AlertDialog.Builder(this).setTitle("Eintrag löschen?").setMessage(body).setPositiveButton("Löschen",(d,w)->{try{pocket().item(name,id,true,false);dialog[0].dismiss();showList(name);}catch(Exception e){storageError();}}).setNegativeButton("Behalten",null).show());row.addView(remove,new LinearLayout.LayoutParams(dp(56),-2));rows.addView(row);
+            }
+            ScrollView scroll=new ScrollView(this);scroll.addView(rows);
+            dialog[0]=new AlertDialog.Builder(this).setTitle(name).setView(scroll).setPositiveButton("Schliessen",null).setNeutralButton("Hinzufügen",(d,w)->{
+                EditText entry=new EditText(this);entry.setHint("Neuer Eintrag");AlertDialog add=new AlertDialog.Builder(this).setTitle(name).setView(entry).setPositiveButton("Hinzufügen",null).setNegativeButton("Abbrechen",(x,y)->showList(name)).create();add.setOnShowListener(v->add.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(b->{if(entry.getText().toString().trim().isEmpty()){entry.setError("Bitte einen Eintrag schreiben.");return;}try{pocket().add(name,entry.getText().toString().trim());add.dismiss();showList(name);}catch(Exception e){storageError();}}));add.show();
+            }).setNegativeButton("Listen",(d,w)->collections()).create();dialog[0].show();
+        }catch(Exception e){storageError();}
+    }
     private void wallpaperOptions(){
         new AlertDialog.Builder(this).setTitle("Hintergrundbild")
             .setItems(new String[]{"Foto auswählen","Dunkler Hintergrund"},(dialog,choice)->{
@@ -229,11 +278,20 @@ public class PhoneActivity extends Activity {
     }
 
     private String notesText(){StringBuilder out=new StringBuilder();try{JSONArray notes=new JSONArray(prefs().getString("notes","[]"));for(int i=notes.length()-1;i>=0;i--){JSONObject n=notes.getJSONObject(i);out.append(java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT,java.text.DateFormat.SHORT).format(new Date(n.getLong("time")))).append("\n").append(n.getString("text")).append("\n\n");}}catch(Exception e){return "Notizen konnten nicht gelesen werden.";}return out.length()==0?"Noch keine lokalen Notizen.":out.toString();}
-    private void notes(){TextView content=text(notesText(),16,PAPER);content.setTextIsSelectable(true);content.setPadding(dp(22),dp(12),dp(22),dp(12));ScrollView scroll=new ScrollView(this);scroll.addView(content);new AlertDialog.Builder(this).setTitle("Notizen · auf diesem Handy").setView(scroll).setPositiveButton("Schliessen",null).setNeutralButton("Exportieren",(d,w)->exportNotes()).show();}
+    private void notes(){
+        try{JSONArray entries=pocket().notes();LinearLayout rows=rowsView();final AlertDialog[] dialog=new AlertDialog[1];
+            if(entries.length()==0)rows.addView(text("Noch keine lokalen Notizen.",16,MUTED));
+            for(int i=entries.length()-1;i>=0;i--){JSONObject item=entries.getJSONObject(i);String id=item.getString("id"),body=item.getString("text");
+                TextView content=text(java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT,java.text.DateFormat.SHORT).format(new Date(item.getLong("time")))+"\n"+body,16,PAPER);content.setTextIsSelectable(true);rows.addView(content);
+                Button remove=new Button(this);remove.setText("Notiz löschen");remove.setOnClickListener(v->new AlertDialog.Builder(this).setTitle("Notiz löschen?").setMessage(body).setPositiveButton("Löschen",(d,w)->{try{pocket().deleteNote(id);dialog[0].dismiss();notes();}catch(Exception e){storageError();}}).setNegativeButton("Behalten",null).show());rows.addView(remove);
+            }
+            ScrollView scroll=new ScrollView(this);scroll.addView(rows);dialog[0]=new AlertDialog.Builder(this).setTitle("Notizen · auf diesem Handy").setView(scroll).setPositiveButton("Schliessen",null).setNeutralButton("Exportieren",(d,w)->exportNotes()).setNegativeButton("Listen",(d,w)->collections()).create();dialog[0].show();
+        }catch(Exception e){storageError();}
+    }
     private void exportNotes(){launch(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,notesText()),"Notizen sichern"));}
     private void offlineCommands(){
         new AlertDialog.Builder(this).setTitle("Offline-Befehle")
-            .setMessage("App-Namen direkt eingeben: ChatGPT · Spotify · Spotfiy\nKamera · Telefon · Dateien · Einstellungen\nNotiz: Milch kaufen · Merke dir Milch kaufen\nZeige Notizen\nTermin nächsten Samstag 17:30 Training mit Anja\n\nZum Schreiben unter den Kreis tippen. Sprachbefehle funktionieren offline, wenn Androids lokales deutsches Sprachmodell verfügbar ist.")
+            .setMessage("App-Namen direkt eingeben: ChatGPT · Spotify · Spotfiy\nKamera · Telefon · Dateien · Einstellungen\nNotiz: Idee festhalten · Merke dir meine Idee\nZeige Notizen · Zeige Listen\nMilch kaufen → Einkauf\nMischa anrufen → To Do\nEinkauf: Milch und Brot · To Do: Rechnung prüfen\nListe Camping: Zelt\nAuf die Liste Batterie prüfen → Liste auswählen\nTermin nächsten Samstag 17:30 Training mit Anja\n\nZum Schreiben unter den Kreis tippen. Sprachbefehle funktionieren offline, wenn Androids lokales deutsches Sprachmodell verfügbar ist.")
             .setPositiveButton("Schliessen",null).show();
     }
 
