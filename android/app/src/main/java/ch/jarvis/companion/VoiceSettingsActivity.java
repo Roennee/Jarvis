@@ -18,15 +18,17 @@ import java.util.Arrays;
 import org.json.JSONObject;
 
 public class VoiceSettingsActivity extends Activity {
+    private ChargingListen chargingMonitor;
     private LinearLayout layout,files;
     private EditText address;
     private TextView status;
     private boolean wantsRecord=false;
     private String listenMode="assistant";
     private int listenMinutes=30;
+    private CheckBox chargingSwitch;
     private static final java.util.Set<String> uploading=java.util.concurrent.ConcurrentHashMap.newKeySet();
     private final Handler handler=new Handler(Looper.getMainLooper());
-    private final Runnable refreshTask=new Runnable(){public void run(){status.setText(ListeningService.active?ListeningService.status:RecorderService.status+"\n"+ListeningService.status);refreshFiles();handler.postDelayed(this,2000);}};
+    private final Runnable refreshTask=new Runnable(){public void run(){status.setText(getSharedPreferences("voice",0).getString("charge_status","")+"\n"+(ListeningService.active?ListeningService.status:RecorderService.status+"\n"+ListeningService.status));refreshFiles();handler.postDelayed(this,2000);}};
     @Override public void onCreate(Bundle state){
         super.onCreate(state);
         ScrollView scroll=new ScrollView(this);layout=new LinearLayout(this);layout.setOrientation(LinearLayout.VERTICAL);layout.setPadding(40,60,40,40);layout.setBackgroundColor(Color.rgb(11,17,23));scroll.addView(layout);setContentView(scroll);
@@ -34,13 +36,24 @@ public class VoiceSettingsActivity extends Activity {
         TextView description=new TextView(this);description.setText("Sprachassistent und stilles Mitschreiben über deinen privaten Laptop. Einzelne manuelle Aufnahmen bleiben auf 2 Minuten begrenzt. Keine Cloud-Sprachverarbeitung.");layout.addView(description);
         address=new EditText(this);address.setHint("https://dein-laptop.dein-netz.ts.net");address.setSingleLine(true);address.setInputType(17);address.setText(getSharedPreferences("voice",0).getString("url",getSharedPreferences("ch.jarvis.companion.MainActivity",0).getString("url","")));layout.addView(address);
         addButton(layout,"Adresse speichern",()->{try{String url=baseUrl();getPreferences(0).edit().putString("url",url).apply();getSharedPreferences("voice",0).edit().putString("url",url).apply();message("Adresse gespeichert.");}catch(Exception e){message(e.getMessage());}});
-        TextView guide=new TextView(this);guide.setText("Hey Jarvis: englisch aussprechen, kurz warten, dann Wunsch auf Deutsch sagen. Stillmodus: Notizen/Termine ohne Stimme. Mikrofon ist sichtbar aktiv. Kein Start nach Neustart. Akkuverbrauch noch nicht gemessen.");layout.addView(guide);
+        TextView guide=new TextView(this);guide.setText("Hey Jarvis: englisch aussprechen, kurz warten, dann Wunsch auf Deutsch sagen. Stillmodus: Notizen/Termine ohne Stimme. Mikrofon ist sichtbar aktiv. Ladeautomatik benötigt die Assistenten-Einrichtung. Akkuverbrauch noch nicht gemessen.");layout.addView(guide);
         addButton(layout,"Englisches Hey-Jarvis-Modell installieren (ca. 40 MB)",()->new Thread(()->{try{message("Modell wird direkt vom Vosk-Anbieter geladen.");WakeModel.install(this);message("Hey-Jarvis-Modell bereit.");}catch(Exception e){message("Modelldownload fehlgeschlagen: "+e.getMessage());}}).start());
         Spinner duration=new Spinner(this);duration.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"30 Minuten","60 Minuten","Bis 8 Stunden"}));duration.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onItemSelected(AdapterView<?> p,android.view.View v,int position,long id){listenMinutes=new int[]{30,60,480}[position];}public void onNothingSelected(AdapterView<?> p){}});layout.addView(duration);
         Switch fast=new Switch(this);fast.setText("Schnelle Offline-Gerätestimme für Antworten");fast.setChecked(getSharedPreferences("voice",0).getBoolean("fastVoice",true));fast.setOnCheckedChangeListener((b,checked)->getSharedPreferences("voice",0).edit().putBoolean("fastVoice",checked).apply());layout.addView(fast);
         addButton(layout,"Hey Jarvis aktivieren",()->listen("assistant"));
+        chargingSwitch=new CheckBox(this);
+        chargingSwitch.setText("Beim Laden automatisch still zuhören");
+        chargingSwitch.setTextColor(Color.WHITE);
+        chargingSwitch.setChecked(ChargingListen.enabled(this));
+        layout.addView(chargingSwitch);
+        chargingSwitch.setOnCheckedChangeListener((button,checked)->{
+            getSharedPreferences("voice",0).edit().putBoolean("charge_auto",checked).putBoolean("charge_paused",false).apply();
+            if(checked)setupCharging();else ChargingListen.stopAuto(this);
+        });
+        addButton(layout,"Ladeautomatik einrichten",this::setupCharging);
+        TextView chargingHelp=new TextView(this);chargingHelp.setText("Für automatischen Start bei gesperrtem Phone Jarvis einmal als digitalen Standardassistenten wählen. Beim Ausstecken stoppt die Ladeautomatik. Ein manueller Stopp gilt bis zum nächsten Einstecken.");chargingHelp.setTextColor(Color.LTGRAY);layout.addView(chargingHelp);
         addButton(layout,"Still zuhören aktivieren",()->listen("silent"));
-        addButton(layout,"Zuhören ausschalten",()->stopService(new Intent(this,ListeningService.class)));
+        addButton(layout,"Zuhören ausschalten",()->ChargingListen.stop(this));
         addButton(layout,"Ausstehende Sprachdateien erneut senden",this::retryVoice);
         addButton(layout,"Verarbeitete Sprachdateien vom Pixel löschen",()->new android.app.AlertDialog.Builder(this).setMessage("Löscht nur bereits verarbeitete Sprachdateien auf diesem Pixel. Notizen/Termine auf Laptop bleiben erhalten.").setPositiveButton("Löschen",(d,w)->{File dir=new File(getFilesDir(),"voice-pending");File[] entries=dir.listFiles((folder,name)->name.endsWith(".wav"));int count=0;if(entries!=null)for(File file:entries)if(new File(file.getPath()+".done").exists()){new File(file.getPath()+".session").delete();new File(file.getPath()+".mode").delete();new File(file.getPath()+".receipt").delete();new File(file.getPath()+".done").delete();if(file.delete())count++;}message(count+" verarbeitete Dateien gelöscht.");}).setNegativeButton("Abbrechen",null).show());
         Switch lock=new Switch(this);lock.setText("Stille Kachel auf Sperrbildschirm erlauben");lock.setChecked(getSharedPreferences("voice",0).getBoolean("lockEnabled",false));lock.setOnCheckedChangeListener((b,checked)->getSharedPreferences("voice",0).edit().putBoolean("lockEnabled",checked).apply());layout.addView(lock);
@@ -51,8 +64,8 @@ public class VoiceSettingsActivity extends Activity {
         wantsRecord="record".equals(getIntent().getAction());
     }
     @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);wantsRecord="record".equals(intent.getAction());}
-    @Override protected void onResume(){super.onResume();handler.post(refreshTask);String mode=getIntent().getStringExtra("listen_mode");if(mode!=null){getIntent().removeExtra("listen_mode");handler.postDelayed(()->listen(mode),400);}if(wantsRecord){wantsRecord=false;handler.postDelayed(this::record,350);}}
-    @Override protected void onPause(){handler.removeCallbacks(refreshTask);super.onPause();}
+    @Override protected void onResume(){super.onResume();chargingMonitor=new ChargingListen(this,true);chargingMonitor.open();handler.post(refreshTask);String mode=getIntent().getStringExtra("listen_mode");if(mode!=null){getIntent().removeExtra("listen_mode");handler.postDelayed(()->listen(mode),400);}if(wantsRecord){wantsRecord=false;handler.postDelayed(this::record,350);}}
+    @Override protected void onPause(){if(chargingMonitor!=null){chargingMonitor.close();chargingMonitor=null;}handler.removeCallbacks(refreshTask);super.onPause();}
     private void message(String value){runOnUiThread(()->Toast.makeText(this,value,Toast.LENGTH_LONG).show());}
     private void addButton(LinearLayout parent,String label,Runnable action){Button b=new Button(this);b.setText(label);b.setOnClickListener(v->action.run());parent.addView(b);}
     private void record(){
@@ -88,6 +101,21 @@ public class VoiceSettingsActivity extends Activity {
             message(count+" Sprachdateien verarbeitet. Keine Sprachausgabe beim Nachsenden.");
         }).start();
     }
+    private void setupCharging(){
+        getSharedPreferences("voice",0).edit().putBoolean("charge_auto",true).putBoolean("charge_paused",false).apply();
+        if(!chargingSwitch.isChecked()){chargingSwitch.setChecked(true);return;}
+        if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},40);return;}
+        if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},41);return;}
+        android.app.role.RoleManager roles=getSystemService(android.app.role.RoleManager.class);
+        if(roles!=null&&roles.isRoleHeld(android.app.role.RoleManager.ROLE_ASSISTANT)){
+            if(chargingMonitor!=null)chargingMonitor.evaluate();
+        }else if(roles!=null&&roles.isRoleAvailable(android.app.role.RoleManager.ROLE_ASSISTANT)){
+            startActivity(roles.createRequestRoleIntent(android.app.role.RoleManager.ROLE_ASSISTANT));
+        }else{
+            try{startActivity(new Intent(android.provider.Settings.ACTION_VOICE_INPUT_SETTINGS));}
+            catch(ActivityNotFoundException e){message("Digitalen Standardassistenten in Androids Einstellungen auswählen.");}
+        }
+    }
     private void listen(String mode){
         listenMode=mode;
         try{String url=baseUrl();getSharedPreferences("voice",0).edit().putString("url",url).apply();}catch(Exception e){message(e.getMessage());return;}
@@ -95,7 +123,7 @@ public class VoiceSettingsActivity extends Activity {
         if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},21);return;}
         try{startForegroundService(new Intent(this,ListeningService.class).putExtra("mode",mode).putExtra("minutes",listenMinutes));}catch(Exception e){message("Zuhören aus sichtbarer App starten.");}
     }
-    @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] results){super.onRequestPermissionsResult(code,permissions,results);if(code==20||code==21){if(results.length>0&&results[0]==PackageManager.PERMISSION_GRANTED)listen(listenMode);else message("Mikrofon und sichtbare Benachrichtigungen sind für Zuhören erforderlich.");return;}if(code==10&&results.length>0&&results[0]==PackageManager.PERMISSION_GRANTED)record();else if(code==11){if(results.length>0&&results[0]==PackageManager.PERMISSION_GRANTED)record();else message("Aufnahme benötigt sichtbare Benachrichtigungen. In Androids App-Einstellungen freigeben.");}else if(code==10)message("Mikrofonfreigabe fehlt. In Androids App-Einstellungen erlauben.");}
+    @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] results){super.onRequestPermissionsResult(code,permissions,results);if(code==40||code==41){if(results.length>0&&results[0]==PackageManager.PERMISSION_GRANTED)setupCharging();else message("Ladeautomatik benötigt Mikrofon und Benachrichtigungen.");return;}if(code==20||code==21){if(results.length>0&&results[0]==PackageManager.PERMISSION_GRANTED)listen(listenMode);else message("Mikrofon und sichtbare Benachrichtigungen sind für Zuhören erforderlich.");return;}if(code==10&&results.length>0&&results[0]==PackageManager.PERMISSION_GRANTED)record();else if(code==11){if(results.length>0&&results[0]==PackageManager.PERMISSION_GRANTED)record();else message("Aufnahme benötigt sichtbare Benachrichtigungen. In Androids App-Einstellungen freigeben.");}else if(code==10)message("Mikrofonfreigabe fehlt. In Androids App-Einstellungen erlauben.");}
     private String baseUrl() throws Exception {
         return JarvisAddress.normalize(address.getText().toString());
     }

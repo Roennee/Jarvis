@@ -17,6 +17,7 @@ import org.json.*;
 
 /** A local-first home screen. No server or microphone is started at launch. */
 public class PhoneActivity extends Activity {
+    private ChargingListen chargingMonitor;
     private LinearLayout page;
     private ImageView wallpaper;
     private static final int PICK_WALLPAPER=82;
@@ -183,7 +184,7 @@ public class PhoneActivity extends Activity {
     private void launch(Intent intent){try{startActivity(intent);}catch(RuntimeException e){reply.setText("Diese Funktion ist auf dem Gerät nicht verfügbar.");}}
     private void tools(){
         new AlertDialog.Builder(this).setTitle("Jarvis").setItems(new String[]{"Notizen & Listen",ListeningService.active?"Zuhören stoppen":"Still zuhören","Vorschläge","Einstellungen"},(d,w)->{
-            switch(w){case 0:collections();break;case 1:if(ListeningService.active)stopService(new Intent(this,ListeningService.class));else launch(new Intent(this,VoiceSettingsActivity.class).putExtra("listen_mode","silent"));break;
+            switch(w){case 0:collections();break;case 1:if(ListeningService.active)ChargingListen.stop(this);else launch(new Intent(this,VoiceSettingsActivity.class).putExtra("listen_mode","silent"));break;
             case 2:launch(new Intent(this,MainActivity.class).putExtra("agenda_view","overview"));break;case 3:phoneSettings();break;}
         }).setNegativeButton("Schliessen",null).show();
     }
@@ -457,8 +458,8 @@ public class PhoneActivity extends Activity {
         super.onRequestPermissionsResult(code,permissions,results);
         if(code==81 && results.length>0 && results[0]==PackageManager.PERMISSION_GRANTED)listen();
     }
-    @Override protected void onResume(){super.onResume();foreground=true;syncHandler.removeCallbacks(syncTick);syncHandler.post(syncTick);}
-    @Override protected void onPause(){
+    @Override protected void onResume(){super.onResume();chargingMonitor=new ChargingListen(this,true);chargingMonitor.open();foreground=true;syncHandler.removeCallbacks(syncTick);syncHandler.post(syncTick);}
+    @Override protected void onPause(){if(chargingMonitor!=null){chargingMonitor.close();chargingMonitor=null;}
         syncHandler.removeCallbacks(syncTick);foreground=false;requestGeneration++;busy=false;resetVoice();
         super.onPause();
     }

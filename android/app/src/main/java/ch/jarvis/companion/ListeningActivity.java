@@ -20,7 +20,7 @@ public class ListeningActivity extends Activity {
         TextView text=new TextView(this);text.setText("Sammelt Vorschläge für Notizen, Aufgaben und Termine. Keine Sprachausgabe. Sitzung endet nach 30 Minuten.");layout.addView(text);
         state=new TextView(this);layout.addView(state);
         Button start=new Button(this);start.setText("Still zuhören starten");start.setOnClickListener(v->begin());layout.addView(start);
-        Button stop=new Button(this);stop.setText("Zuhören stoppen");stop.setOnClickListener(v->{stopService(new Intent(this,ListeningService.class));state.setText("Mikrofon aus");});layout.addView(stop);
+        Button stop=new Button(this);stop.setText("Zuhören stoppen");stop.setOnClickListener(v->{ChargingListen.stop(this);state.setText("Mikrofon aus");});layout.addView(stop);
         if("listen".equals(getIntent().getAction()))new Handler(Looper.getMainLooper()).postDelayed(this::begin,400);
     }
     @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);if("listen".equals(intent.getAction()))handler.postDelayed(this::begin,400);}

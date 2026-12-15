@@ -16,6 +16,9 @@ import org.vosk.Recognizer;
 
 /** Explicit foreground sessions only. Wake audio stays in RAM on the phone. */
 public class ListeningService extends Service {
+    public static volatile boolean autoActive=false;
+    private boolean chargingSession;
+    private ChargingListen powerMonitor;
     public static volatile boolean active=false;
     public static volatile String status="Zuhören ausgeschaltet";
     private volatile boolean running=false,waiting=false;
@@ -36,11 +39,13 @@ public class ListeningService extends Service {
     @Override public IBinder onBind(Intent intent){return null;}
     @Override public int onStartCommand(Intent intent,int flags,int startId){
         if(intent==null)return START_NOT_STICKY;
-        if("stop".equals(intent.getAction())){stopSession();return START_NOT_STICKY;}
+        if("stop".equals(intent.getAction())){ChargingListen.pause(this);stopSession();return START_NOT_STICKY;}
         if("talk".equals(intent.getAction()))directCaptureRequested=true;
         if(active||(capture!=null&&capture.isAlive()))return START_NOT_STICKY;
+        chargingSession=intent.getBooleanExtra("charge_auto",false);
+        if(chargingSession&&(!ChargingListen.enabled(this)||!ChargingListen.plugged(this))){stopSelf();return START_NOT_STICKY;}
         getSharedPreferences("voice",0).edit().putString("session_id",java.util.UUID.randomUUID().toString()).apply();
-        mode="silent".equals(intent.getStringExtra("mode"))?"silent":"assistant";
+        mode=chargingSession||"silent".equals(intent.getStringExtra("mode"))?"silent":"assistant";
         try{
             if(RecorderService.recording)throw new IOException("Zuerst laufende Aufnahme stoppen");
             VoiceClient.base(this);
@@ -53,7 +58,8 @@ public class ListeningService extends Service {
                 .setContentText("Mikrofon aktiv · Tippen zum Stoppen").setVisibility(Notification.VISIBILITY_PUBLIC).setOngoing(true).setContentIntent(open)
                 .addAction(new Notification.Action.Builder(null,"Zuhören stoppen",stop).build()).build();
             startForeground(3,notification,ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE);
-            running=true;active=true;
+            running=true;active=true;autoActive=chargingSession;
+            if(chargingSession){powerMonitor=new ChargingListen(this,false);powerMonitor.open();}
             cueVoice=new android.speech.tts.TextToSpeech(this,result->{
                 if(result==android.speech.tts.TextToSpeech.SUCCESS&&cueVoice!=null){
                     cueVoice.setOnUtteranceProgressListener(new android.speech.tts.UtteranceProgressListener(){
@@ -67,7 +73,7 @@ public class ListeningService extends Service {
                 }
             });
             long minutes=Math.max(1,Math.min(480,intent.getIntExtra("minutes",30)));
-            wake=((PowerManager)getSystemService(POWER_SERVICE)).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"Jarvis:Listen");wake.acquire(minutes*60000+10000);
+            wake=((PowerManager)getSystemService(POWER_SERVICE)).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"Jarvis:Listen");if(chargingSession)wake.acquire();else wake.acquire(minutes*60000+10000);
             capture=new Thread(()->listen(minutes*60000),"jarvis-audio");capture.start();
         }catch(Exception e){stopSession();status="Start fehlgeschlagen: "+e.getMessage();}
         return START_NOT_STICKY;
@@ -86,7 +92,8 @@ public class ListeningService extends Service {
             effects=new CaptureEffects(audio.getAudioSessionId());
             audio.startRecording();byte[] buffer=new byte[3200];
             status="silent".equals(mode)?"Still zuhören aktiv":"Bereit für Hey Jarvis";
-            while(running&&SystemClock.elapsedRealtime()<deadline){
+            while(running&&(chargingSession||SystemClock.elapsedRealtime()<deadline)){
+                if(chargingSession&&!ChargingListen.plugged(this))break;
                 int n=audio.read(buffer,0,buffer.length);if(n<0)throw new IOException("Mikrofon unterbrochen");if(n==0)continue;
                 if(waiting&&"assistant".equals(mode)){if(recognizer!=null)recognizer.reset();continue;}
                 if("assistant".equals(mode)&&!capturing&&(directCaptureRequested||SystemClock.elapsedRealtime()<followUntil)){directCaptureRequested=false;capturing=true;triggered=SystemClock.elapsedRealtime();voiced=0;silence=0;utterance.reset();status="Ich höre deinen Wunsch";}
@@ -120,7 +127,7 @@ public class ListeningService extends Service {
             if(capturing&&voiced>=400&&utterance.size()>0)enqueue(utterance.toByteArray());
         }catch(Exception e){if(running)status="Zuhören beendet: "+e.getMessage();}
         finally{
-            running=false;active=false;
+            running=false;active=false;autoActive=false;
             if(effects!=null)effects.close();
             if(audio!=null){try{audio.stop();}catch(Exception ignored){}audio.release();}microphone=null;
             if(recognizer!=null)recognizer.close();if(model!=null)model.close();
@@ -202,7 +209,8 @@ public class ListeningService extends Service {
         String id=java.util.UUID.randomUUID().toString();CountDownLatch done=new CountDownLatch(1);utterances.put(id,done);
         if(cueVoice.speak(text,android.speech.tts.TextToSpeech.QUEUE_FLUSH,null,id)==android.speech.tts.TextToSpeech.ERROR){utterances.remove(id);return false;}
         long deadline=SystemClock.elapsedRealtime()+90000;
-        while(running&&SystemClock.elapsedRealtime()<deadline){if(done.await(100,TimeUnit.MILLISECONDS))return !failedUtterances.remove(id);}
+        while(running&&(chargingSession||SystemClock.elapsedRealtime()<deadline)){
+                if(chargingSession&&!ChargingListen.plugged(this))break;if(done.await(100,TimeUnit.MILLISECONDS))return !failedUtterances.remove(id);}
         utterances.remove(id);cueVoice.stop();return true;
     }
     private void speak(String base,String reply)throws Exception{
@@ -214,6 +222,6 @@ public class ListeningService extends Service {
         try{p.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build());p.setDataSource(file.getAbsolutePath());p.prepare();if(running){p.start();while(running&&p.isPlaying())Thread.sleep(100);}}
         finally{p.release();player=null;file.delete();}
     }
-    private void stopSession(){feedback.finish();feedbackHandler.removeCallbacksAndMessages(null);running=false;active=false;if(player!=null){try{player.stop();}catch(Exception ignored){}}if(capture==null){stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();}status="Zuhören ausgeschaltet";}
-    @Override public void onDestroy(){feedback.finish();feedbackHandler.removeCallbacksAndMessages(null);running=false;active=false;uploads.shutdown();if(cueVoice!=null){cueVoice.stop();cueVoice.shutdown();}if(wake!=null&&wake.isHeld())wake.release();super.onDestroy();}
+    private void stopSession(){feedback.finish();feedbackHandler.removeCallbacksAndMessages(null);running=false;active=false;autoActive=false;if(player!=null){try{player.stop();}catch(Exception ignored){}}if(capture==null){stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();}status="Zuhören ausgeschaltet";}
+    @Override public void onDestroy(){if(powerMonitor!=null)powerMonitor.close();feedback.finish();feedbackHandler.removeCallbacksAndMessages(null);running=false;active=false;autoActive=false;uploads.shutdown();if(cueVoice!=null){cueVoice.stop();cueVoice.shutdown();}if(wake!=null&&wake.isHeld())wake.release();super.onDestroy();}
 }

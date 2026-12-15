@@ -60,7 +60,7 @@ public class MainActivity extends Activity {
                 if("jarvis-native".equals(uri.getScheme())){
                     if(!request.isForMainFrame()||!request.hasGesture()||!trusted(view.getUrl()))return true;
                     String action=uri.getHost();
-                    if("stop".equals(action))stopService(new Intent(MainActivity.this,ListeningService.class));
+                    if("stop".equals(action))ChargingListen.stop(MainActivity.this);
                     else if("record".equals(action)){recordTraining="true".equals(uri.getQueryParameter("training"));recordMode=uri.getQueryParameter("mode");record();}
                     else if("calendar".equals(action))calendar();
                     else if("widget".equals(action))addAgendaWidget();
@@ -121,7 +121,7 @@ public class MainActivity extends Activity {
         try{startForegroundService(new Intent(this,ListeningService.class).setAction("talk".equals(mode)?"talk":"start").putExtra("mode","talk".equals(mode)?"assistant":mode).putExtra("minutes",30));}catch(Exception e){Toast.makeText(this,"Zuhören konnte nicht gestartet werden.",Toast.LENGTH_LONG).show();}
     }
     private void record(){
-        if(!recordTraining&&("assistant".equals(recordMode)||"silent".equals(recordMode))){if(ListeningService.active)stopService(new Intent(this,ListeningService.class));else activate("silent".equals(recordMode)?"silent":"talk");return;}
+        if(!recordTraining&&("assistant".equals(recordMode)||"silent".equals(recordMode))){if(ListeningService.active)ChargingListen.stop(this);else activate("silent".equals(recordMode)?"silent":"talk");return;}
         if(RecorderService.recording){startService(new Intent(this,RecorderService.class).setAction("stop"));return;}
         if(ListeningService.active){Toast.makeText(this,"Zuerst Zuhören stoppen, dann Aufnahme starten.",Toast.LENGTH_LONG).show();return;}
         if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},63);return;}
@@ -140,7 +140,7 @@ public class MainActivity extends Activity {
             .setPositiveButton("Erlauben & Kachel hinzufügen",(d,w)->{
                 getSharedPreferences("voice",0).edit().putBoolean("lockEnabled",true).apply();
                 enableTile();
-            }).setNeutralButton("Zugriff widerrufen",(d,w)->{getSharedPreferences("voice",0).edit().putBoolean("lockEnabled",false).apply();stopService(new Intent(this,ListeningService.class));}).setNegativeButton("Abbrechen",null).show();
+            }).setNeutralButton("Zugriff widerrufen",(d,w)->{getSharedPreferences("voice",0).edit().putBoolean("lockEnabled",false).apply();ChargingListen.stop(this);}).setNegativeButton("Abbrechen",null).show();
     }
     private void enableTile(){
         if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},66);return;}
