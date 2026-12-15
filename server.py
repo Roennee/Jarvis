@@ -31,6 +31,7 @@ from speech_profile import model_path as speech_model_path, ready as speech_read
 from audio_tools import byte_range, clean_audio
 import model_hub
 import agenda
+import pocket_sync
 
 ROOT = Path(__file__).resolve().parent
 DATA = Path(os.environ.get('JARVIS_DATA_DIR', str(ROOT))).resolve()
@@ -51,8 +52,9 @@ CALENDAR_LOCK = threading.Lock()
 VOICE_REVIEW_LOCK = threading.Lock()
 JOBS = queue.Queue()
 ZURICH = ZoneInfo('Europe/Zurich')
-VERSION = '0.9.3'
+VERSION = '0.10.0'
 CATALOG_LOCK = threading.Lock()
+LAST_INFERENCE = {}
 AUDIO_LOCK = threading.Lock()
 BEES_ROOT = Path(os.environ.get('JARVIS_BEES_DIR', str(Path.home()/'trading-experiment'))).resolve()
 
@@ -68,7 +70,7 @@ def init():
     if DB.exists():
         with connect() as previous:
             old_version=previous.execute('PRAGMA user_version').fetchone()[0]
-        if old_version < 12:
+        if old_version < 13:
             backup()
     with connect() as c:
         c.executescript('''
@@ -120,7 +122,8 @@ def init():
         if 'preprocessed' not in {r[1] for r in c.execute('PRAGMA table_info(recordings)')}:
             c.execute('ALTER TABLE recordings ADD COLUMN preprocessed INTEGER DEFAULT 0')
         c.execute('CREATE TABLE IF NOT EXISTS calendar_writes(recording_id TEXT PRIMARY KEY,provider TEXT NOT NULL,request_id TEXT NOT NULL,payload TEXT NOT NULL,result TEXT)')
-        c.execute('PRAGMA user_version=12')
+        pocket_sync.prepare(c)
+        c.execute('PRAGMA user_version=13')
         stale=[r[0] for r in c.execute("SELECT id FROM recordings WHERE mode IN ('assistant','silent') AND status IN ('saved','interrupted','error')")]
         for rid in stale:
             c.execute("UPDATE recordings SET transcript='',status='interrupted',error='Temporäre Aufnahme gelöscht; bitte erneut sprechen.' WHERE id=?",(rid,))
@@ -186,8 +189,12 @@ def generate(path,payload=None,timeout=240,voice=False):
     if cfg['ai_mode']=='cloud' and (not voice or cfg['cloud_voice']):
         key=cloud_key()
         if not key:raise ValueError('Gratis-Cloud benötigt deinen OpenRouter-API-Schlüssel unter Einstellungen.')
-        return model_hub.cloud_generate(payload,key,cfg['cloud_model'])
-    return ollama(path,payload,timeout)
+        result=model_hub.cloud_generate(payload,key,cfg['cloud_model'])
+        LAST_INFERENCE.update(provider='cloud',model=result.get('model',cfg['cloud_model']),time=now())
+        return result
+    result=ollama(path,payload,timeout)
+    LAST_INFERENCE.update(provider='local',model=result.get('model',payload.get('model',cfg['model']) if payload else cfg['model']),time=now())
+    return result
 
 
 def model_report():
@@ -235,7 +242,11 @@ def status():
         online = True
     except (OSError, ValueError):
         online, models = False, []
-    return dict(version=VERSION, online=online, models=models, settings=settings(), cloud_ready=bool(cloud_key()), denoise_ready=bool(shutil.which('ffmpeg')),
+    try:
+        loaded=[m.get('name',m.get('model','')) for m in ollama('/api/ps').get('models',[])]
+    except (OSError,ValueError):
+        loaded=[]
+    return dict(last_inference=dict(LAST_INFERENCE),inference_running=MODEL_LOCK.locked(),loaded_models=loaded,version=VERSION, online=online, models=models, settings=settings(), cloud_ready=bool(cloud_key()), denoise_ready=bool(shutil.which('ffmpeg')),
         speech_profiles={name:speech_ready(ROOT,name) for name in ('base','swiss','personal')}, voice=piper_ready() or bool(shutil.which('espeak-ng')), voice_engine='piper' if piper_ready() else 'espeak' if shutil.which('espeak-ng') else 'missing', transcription=stt_ready(),
         calendar_import=importlib.util.find_spec('icalendar') is not None and importlib.util.find_spec('recurring_ical_events') is not None,
         remote=REMOTE, timezone='Europe/Zurich', csrf=CSRF, calendars={'google': (DATA/'private'/'google-token.json').exists(), 'microsoft': (DATA/'private'/'microsoft-cache.json').exists()})
@@ -261,9 +272,19 @@ def local_bees():
     for name in ('trend','rebound','adaptive','parrondo'):
         b=state['bees'].get(name)
         if not isinstance(b,dict):continue
-        agents.append({'name':name,'saved_equity_eur':amount(b.get('last_equity')),'paid_fees_eur':amount(b.get('fees_eur'))})
+        capital=amount(b.get('capital'));equity=amount(b.get('last_equity'))
+        agents.append({'name':name,'saved_equity_eur':equity,'paid_fees_eur':amount(b.get('fees_eur')),
+            'cash_eur':amount(b.get('cash_eur')),'capital_eur':capital,
+            'net_pnl_eur':str(Decimal(equity)-Decimal(capital)) if equity is not None and capital is not None else None,
+            'fills':b.get('fills') if type(b.get('fills')) is int else None,
+            'assets':sorted(a for a in b.get('assets',{}) if isinstance(a,str)) if isinstance(b.get('assets'),dict) else [],
+            'stopped':b.get('stopped') if type(b.get('stopped')) is bool else None})
     return {'available':True,'saved_file_time':datetime.fromtimestamp(path.stat().st_mtime,timezone.utc).isoformat(),
             'capital_eur':amount(state.get('capital_eur')),'agents':agents,
+            'last_completed_utc':state.get('last_completed_utc') if isinstance(state.get('last_completed_utc'),str) else None,
+            'reserve_eur':amount(state.get('reserve_eur')),
+            'equity_eur':str(sum(Decimal(a['saved_equity_eur']) for a in agents)) if agents and len(agents)==len(state['bees']) and all(a['saved_equity_eur'] is not None for a in agents) else None,
+            'net_pnl_eur':str(sum(Decimal(a['net_pnl_eur']) for a in agents)) if agents and len(agents)==len(state['bees']) and all(a['net_pnl_eur'] is not None for a in agents) else None,
             'pending':bool(state['pending']) if 'pending' in state else None,
             'note':'Nur gespeicherte Bewertungen, keine aktuellen Börsenkurse. Gebühren nicht nochmals abziehen. AI-Kosten nicht enthalten. Watcherstatus wird nicht daraus abgeleitet.'}
 
@@ -612,6 +633,11 @@ class Handler(BaseHTTPRequestHandler):
             if path in assets:
                 filename, mime = assets[path]
                 return self.send((ROOT/filename).read_bytes(), mime)
+            if path == '/api/pocket':
+                with connect() as c:
+                    pocket_sync.prepare(c)
+                    result=pocket_sync.exchange(c,[])
+                return self.send(result)
             if path == '/api/status':
                 return self.send(status())
             if path == '/api/models/catalog':
@@ -682,7 +708,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/bees':
                 return self.send(rows("SELECT * FROM imports WHERE kind='bees' ORDER BY id DESC LIMIT 20"))
             if path == '/api/export':
-                tables = ['notes','tasks','chats','messages','events','training','holdings','recordings','corrections','imports','settings','note_tasks','voice_actions','voice_proposals','speech_samples']
+                tables = ['notes','tasks','chats','messages','events','training','holdings','recordings','corrections','imports','settings','note_tasks','voice_actions','voice_proposals','speech_samples','pocket_records','pocket_note_links','pocket_task_links']
                 with connect() as c:
                     data = {t:[dict(r) for r in c.execute('SELECT * FROM '+t)] for t in tables}
                 return self.send(dict(version=VERSION, exported=now(), data=data), attachment='jarvis-export.json')
@@ -731,6 +757,16 @@ class Handler(BaseHTTPRequestHandler):
 
     def route_post(self, b):
         path = self.path
+        if path == '/api/notes/delete':
+            with connect() as c:
+                c.execute('UPDATE notes SET archived=1 WHERE id=?',(int(b['id']),))
+            return self.send({'ok':True})
+        if path == '/api/pocket/sync':
+            with connect() as c:
+                c.execute("BEGIN IMMEDIATE")
+                pocket_sync.prepare(c)
+                result=pocket_sync.exchange(c,b.get("changes",[]))
+            return self.send(result)
         if path == '/api/recordings/prepare':
             rid=text(b,'id',32)
             if not re.fullmatch('[0-9a-f]{32}',rid) or not rows("SELECT id FROM recordings WHERE id=? AND mode IN ('protocol','training')",(rid,)):raise ValueError('Aufnahme fehlt')

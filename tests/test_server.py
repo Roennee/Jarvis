@@ -272,7 +272,7 @@ class WorkspaceTests(unittest.TestCase):
     def test_01_migration(self):
         self.assertTrue(any('Bestehende' in n['body'] for n in self.data('/api/notes')))
         self.assertTrue(list((Path(self.tmp.name)/'backups').glob('*.sqlite3')))
-        with self.app.connect() as c:self.assertEqual(c.execute('PRAGMA user_version').fetchone()[0],12)
+        with self.app.connect() as c:self.assertEqual(c.execute('PRAGMA user_version').fetchone()[0],13)
 
     def test_assets(self):
         for path in ['/','/app.js','/style.css','/icon.svg','/manifest.webmanifest']:
@@ -366,6 +366,18 @@ class WorkspaceTests(unittest.TestCase):
         ics='BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:test-event\r\nDTSTART;TZID=Europe/Zurich:20261114T140000\r\nDTEND;TZID=Europe/Zurich:20261114T150000\r\nRRULE:FREQ=DAILY;COUNT=3\r\nSUMMARY:Recurring test\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n'
         a=self.data('/api/calendar/import',{'source':'Google-Import','content':ics});self.assertEqual(a['count'],3)
         before=len(self.data('/api/events'));self.data('/api/calendar/import',{'source':'Google-Import','content':ics});self.assertEqual(len(self.data('/api/events')),before)
+
+    def test_phone_sync_api_shares_native_notes_and_lists_and_rejects_stale_changes(self):
+        item={'id':'item-integration','base':0,'data':{'kind':'item','list':'Einkauf','text':'Milch','done':False,'time':1},'deleted':False}
+        result=self.data('/api/pocket/sync',{'changes':[item]})
+        self.assertEqual(result['records']['item-integration']['rev'],1)
+        result=self.data('/api/pocket')
+        self.assertEqual(result['records']['item-integration']['data']['text'],'Milch')
+        self.data('/api/pocket/sync',{'changes':[{**item,'base':1,'deleted':True}]})
+        result=self.data('/api/pocket/sync',{'changes':[item]})
+        self.assertIn('item-integration',result['conflicts'])
+        status,_,_=self.req('/api/pocket/sync',{'changes':[]},{'X-Jarvis-Token':'wrong'})
+        self.assertEqual(status,403)
 
 if __name__=='__main__':unittest.main()
 

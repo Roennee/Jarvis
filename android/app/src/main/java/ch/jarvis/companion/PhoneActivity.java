@@ -28,6 +28,8 @@ public class PhoneActivity extends Activity {
     private int requestGeneration;
     private boolean foreground;
     private TextClock clock;
+    private final Handler syncHandler=new Handler(Looper.getMainLooper());
+    private final Runnable syncTick=new Runnable(){public void run(){PocketSync.start(PhoneActivity.this);syncHandler.postDelayed(this,15000);}};
     private static final int PAPER=Color.rgb(229,232,226), MUTED=Color.rgb(149,155,150);
 
     @Override public void onCreate(Bundle saved){super.onCreate(saved);home();}
@@ -196,8 +198,9 @@ public class PhoneActivity extends Activity {
     private PocketStore pocket(){return new PocketStore(prefs());}
     private void storageError(){reply.setText("Daten konnten nicht gelesen oder gespeichert werden. Bitte erneut versuchen. Bestehende Daten werden nicht ersetzt.");}
     private void collections(){
+        PocketSync.start(this);
         try{List<String> lists=pocket().names();List<String> labels=new ArrayList<>();labels.add("Notizen");labels.addAll(lists);
-            new AlertDialog.Builder(this).setTitle("Notizen & Listen").setItems(labels.toArray(new String[0]),(d,w)->{if(w==0)notes();else showList(lists.get(w-1));})
+            new AlertDialog.Builder(this).setTitle("Notizen & Listen · "+prefs().getString("sync_status","Abgleich wird gestartet")).setItems(labels.toArray(new String[0]),(d,w)->{if(w==0)notes();else showList(lists.get(w-1));})
                 .setNeutralButton("Neue Liste",(d,w)->{EditText name=new EditText(this);name.setHint("Listenname");AlertDialog create=new AlertDialog.Builder(this).setTitle("Neue Liste").setView(name).setPositiveButton("Erstellen",null).setNegativeButton("Abbrechen",null).create();create.setOnShowListener(v->create.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(b->{try{String n=ListCommand.name(name.getText().toString());pocket().create(n);create.dismiss();showList(n);}catch(Exception e){name.setError("Bitte einen Namen mit 1–60 Zeichen eingeben.");}}));create.show();}).setNegativeButton("Schliessen",null).show();
         }catch(Exception e){storageError();}
     }
@@ -454,9 +457,9 @@ public class PhoneActivity extends Activity {
         super.onRequestPermissionsResult(code,permissions,results);
         if(code==81 && results.length>0 && results[0]==PackageManager.PERMISSION_GRANTED)listen();
     }
-    @Override protected void onResume(){super.onResume();foreground=true;}
+    @Override protected void onResume(){super.onResume();foreground=true;syncHandler.removeCallbacks(syncTick);syncHandler.post(syncTick);}
     @Override protected void onPause(){
-        foreground=false;requestGeneration++;busy=false;resetVoice();
+        syncHandler.removeCallbacks(syncTick);foreground=false;requestGeneration++;busy=false;resetVoice();
         super.onPause();
     }
     @Override public void onBackPressed(){

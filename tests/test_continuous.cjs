@@ -1,0 +1,13 @@
+const fs=require('fs'),vm=require('vm'),assert=require('assert');
+const source=fs.readFileSync('app.js','utf8');
+const start=source.indexOf('let continuousTimer=null');
+const end=source.indexOf("$('continuousListen').onchange",start);
+const nodes={continuousListen:{checked:true},continuousStatus:{},recordMode:{},learningVoice:{},record:{click(){calls++}}};
+let timer,calls=0;
+const context={$:id=>nodes[id],clearTimeout(){},setTimeout:fn=>{timer=fn;return 1},uploading:false,recorder:null};
+vm.createContext(context);vm.runInContext(source.slice(start,end),context);
+vm.runInContext('continueCapture()',context);timer();
+assert.equal(calls,1);assert.equal(nodes.recordMode.value,'silent');
+vm.runInContext("continuousPending='pending';continueCapture()",context);timer();assert.equal(calls,1);
+nodes.continuousListen.checked=false;timer();assert.equal(calls,1);
+console.log('Continuous capture starts silent, pauses for pending processing and respects Stop.');
