@@ -18,7 +18,7 @@ final class PocketSync {
         for(String key:FIELDS)if(!String.valueOf(a.opt(key)).equals(String.valueOf(b.opt(key))))return false;return true;
     }
     private static Set<String> keys(JSONObject object){Set<String> result=new HashSet<>();Iterator<String> it=object.keys();while(it.hasNext())result.add(it.next());return result;}
-    private static JSONObject snapshot(SharedPreferences p)throws Exception{
+    static JSONObject snapshot(SharedPreferences p)throws Exception{
         JSONObject result=new JSONObject();JSONArray notes=new PocketStore(p).notes();
         for(int i=0;i<notes.length();i++){JSONObject n=notes.getJSONObject(i);result.put("note-"+n.getString("id"),new JSONObject().put("kind","note").put("text",n.getString("text")).put("time",n.getLong("time")));}
         JSONObject lists=new JSONObject(p.getString("lists","{}"));
@@ -41,9 +41,11 @@ final class PocketSync {
             changes.put(new JSONObject().put("id",id).put("base",previous==null?0:previous.getInt("rev")).put("deleted",deleted).put("data",deleted?previous.getJSONObject("data"):local));}
         String token=VoiceClient.json(VoiceClient.request(base,"/api/status",null,"",10000)).getString("csrf");
         JSONObject response=VoiceClient.json(VoiceClient.request(base,"/api/pocket/sync",new JSONObject().put("changes",changes),token,20000));
+        onMain(()->{applyResponse(p,before,known,response);return null;});
+    }
+    static void applyResponse(SharedPreferences p,JSONObject before,JSONObject known,JSONObject response)throws Exception{
         JSONObject records=response.getJSONObject("records"),merged=new JSONObject();
         for(String id:keys(records)){JSONObject record=records.getJSONObject(id);if(!record.getBoolean("deleted"))merged.put(id,record.getJSONObject("data"));}
-        onMain(()->{
             for(String id:keys(before))if(!records.has(id))merged.put(id,before.getJSONObject(id));
             JSONObject latest=snapshot(p);Set<String> ids=keys(before);ids.addAll(keys(latest));
             for(String id:ids)if(!same(before.optJSONObject(id),latest.optJSONObject(id))){if(latest.has(id))merged.put(id,latest.getJSONObject(id));else merged.remove(id);}
@@ -56,7 +58,6 @@ final class PocketSync {
                 if(kind.equals("note"))notes.put(new JSONObject().put("id",id.startsWith("note-")?id.substring(5):id).put("text",row.getString("text")).put("time",row.getLong("time")));
                 else {String name=row.getString("list");if(!lists.has(name))lists.put(name,new JSONArray());if(kind.equals("item"))lists.getJSONArray(name).put(new JSONObject().put("id",id.substring(5)).put("text",row.getString("text")).put("done",row.optBoolean("done")).put("time",row.optLong("time")));}}
             if(!p.edit().putString("notes",notes.toString()).putString("lists",lists.toString()).putString("sync_records",records.toString()).putString("sync_status",count>0?"Konflikt als Notiz gesichert":"Mit Desktop abgeglichen · "+new java.text.SimpleDateFormat("HH:mm",Locale.GERMAN).format(new Date())).commit())throw new java.io.IOException("Speichern fehlgeschlagen");
-            return null;
-        });
+
     }
 }

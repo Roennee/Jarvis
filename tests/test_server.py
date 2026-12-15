@@ -364,6 +364,9 @@ class WorkspaceTests(unittest.TestCase):
     def test_optional_ics(self):
         if not self.data('/api/status')['calendar_import']:self.skipTest('ICS dependencies not installed')
         ics='BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:test-event\r\nDTSTART;TZID=Europe/Zurich:20261114T140000\r\nDTEND;TZID=Europe/Zurich:20261114T150000\r\nRRULE:FREQ=DAILY;COUNT=3\r\nSUMMARY:Recurring test\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n'
+        from datetime import datetime,timedelta,timezone
+        first=(datetime.now(timezone.utc)+timedelta(days=1)).strftime('%Y%m%d')
+        ics=ics.replace('20261114',first)
         a=self.data('/api/calendar/import',{'source':'Google-Import','content':ics});self.assertEqual(a['count'],3)
         before=len(self.data('/api/events'));self.data('/api/calendar/import',{'source':'Google-Import','content':ics});self.assertEqual(len(self.data('/api/events')),before)
 

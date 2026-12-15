@@ -19,7 +19,7 @@ with tempfile.TemporaryDirectory() as t:
   audio=post('/api/voice',{'text':'Morgen gehen wir zum Training. Danach kaufen wir Milch.'},True)
   assert audio[:4]==b'RIFF'
   with wave.open(io.BytesIO(audio)) as f:assert f.getnframes()>16000
-  rec=post('/api/recordings',{'mime':'audio/wav','audio':base64.b64encode(audio).decode()})
+  rec=post('/api/recordings',{'mode':'protocol','mime':'audio/wav','audio':base64.b64encode(audio).decode()})
   post('/api/transcribe',{'id':rec['id']})
   for _ in range(90):
    with urllib.request.urlopen(base+'/api/recordings') as r:records=json.load(r)
