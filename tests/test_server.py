@@ -350,6 +350,19 @@ class WorkspaceTests(unittest.TestCase):
         with sqlite3.connect(Path(self.tmp.name)/'backups'/backup['filename']) as c:self.assertGreater(c.execute('SELECT COUNT(*) FROM notes').fetchone()[0],0)
         exported=self.data('/api/export');self.assertIn('messages',exported['data']);self.assertEqual(exported['version'],self.app.VERSION)
 
+    def test_bees_dashboard_uses_ui_guard_not_ai_tools(self):
+        from unittest.mock import patch
+        with patch.object(self.app.bees_bridge,'status',return_value={'connected':True}), patch.object(self.app.bees_bridge,'action',return_value={'ok':True}) as action:
+            self.assertEqual(self.data('/api/bees/dashboard'),{'connected':True})
+            action.assert_not_called()
+            for headers in ({'X-Jarvis-Token':'wrong'},{'Origin':'https://foreign.example'}):
+                self.assertEqual(self.req('/api/bees/desktop/start',{},headers)[0],403)
+            action.assert_not_called()
+            self.assertTrue(self.data('/api/bees/desktop/start',{'auto_fees':True})['ok'])
+            action.assert_called_once_with(self.app.BEES_ROOT,'start',{'auto_fees':True})
+        for path in ('/bees-dashboard.js','/bees-dashboard.css'):
+            self.assertEqual(self.req(path)[0],200)
+
     def test_local_bees_allowlist(self):
         previous=self.app.BEES_ROOT
         try:
@@ -449,3 +462,4 @@ class VoiceWorkerTests(unittest.TestCase):
                     self.assertEqual(app.JOBS.unfinished_tasks,0)
                 self.assertEqual(app.rows('SELECT transcript FROM recordings WHERE id=?',(rid,))[0]['transcript'],'')
                 self.assertEqual(list(directory.iterdir()),[])
+

@@ -43,7 +43,7 @@ Auf Laptop mit Strg+Umschalt+R neu laden. Auf Pixel gegebenenfalls Tab schliesse
 - Geräte-TTS nur für Stimmen mit `localService=true`; Piper als lokale neuronale Serverstimme mit Player; eSpeak als einfacher Fallback. Keine Fish-Audio-Anbindung. Fallback klingt synthetisch, keine zugesagte natürliche Wunschstimme. Im synthetischen Sprachtest wurden einzelne Wörter falsch erkannt; Transkripte deshalb immer prüfen, besonders Zeiten, Namen und Schweizerdeutsch.
 - Lokale Termine und Import von Google-/Outlook-ICS-Dateien; wiederkehrende Einträge im Fenster letzte 30 bis nächste 370 Tage. Alle Zeiten werden in Europe/Zurich angezeigt. Wiederimport dedupliziert erkannte Termine, löscht aber keine entfernten Termine. Google/Outlook zusätzlich als Leseadapter nach Kontoeinrichtung (manueller Abruf, keine Schreibaktionen).
 - Training manuell und CSV-Import. Depot-Snapshots als CSV, Historie und Summen je Währung. Keine Livekurse, keine Währungsumrechnung.
-- Bees liest gespeicherte Equity-/Gebühren-/Kapitalfelder aus `~/trading-experiment/data/live_bees/state.json`, ohne Trading-Code auszuführen. Nur ausgewählte Felder werden angezeigt; kein Schlüsselzugriff. Optionaler Pfad per `JARVIS_BEES_DIR`. Zusätzliche JSON-Berichte bleiben als Momentaufnahmen erhalten. Keine Kraken-Anbindung oder Trades.
+- **Investitionen → Bees:** Portfolio, Cash, Gebühren, Bee-Strategien und gespeicherter Verlauf. Mit dem aktualisierten Trading-Projekt kann die explizite Bedienung den separaten LIVE-Prozess starten/stoppen und belegte Kontoprüfungen anfordern. Öffnen startet keinen Handel; Jarvis-KI/Sprachtools erhalten keine Handelsaktionen. Zugänge bleiben im lokalen Trading-Zugangsspeicher. Standardpfad `~/trading-experiment`, optional `JARVIS_BEES_DIR`. Die bisherige reine Dateiansicht und manuelle Importe bleiben erhalten. Siehe [Einrichtung und Grenzen](docs/bees-dashboard.md).
 - SQLite-Onlinebackup und Datenexport als JSON. Die Audio-Dateien sind im JSON-Export nicht enthalten.
 - Konfiguration des installierten Ollama-Modells. CPU-intensive KI-Aufgaben werden serialisiert.
 
@@ -160,3 +160,4 @@ Pixel-Kalenderauswahl einmal neu bestätigen. Abruf ungefähr alle 30 Minuten na
 Android-Systemplanung und manuell über ↻; Laptop und Tailscale müssen erreichbar
 sein. Offline wird der letzte Stand gekennzeichnet. Details in
 [Verbindungen](docs/integrations.md#agenda-und-pixel-widget-server-091--android-060).
+

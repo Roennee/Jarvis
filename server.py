@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Jarvis: local personal workspace. Python standard library; speech/ICS optional."""
+import bees_bridge
 import base64
 import csv
 import hashlib
@@ -629,7 +630,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             path = urlsplit(self.path).path
             q = parse_qs(urlsplit(self.path).query)
-            assets = {'/': ('index.html', 'text/html; charset=utf-8'), '/agenda.js': ('agenda.js', 'text/javascript; charset=utf-8'), '/app.js': ('app.js', 'text/javascript; charset=utf-8'), '/style.css': ('style.css', 'text/css; charset=utf-8'), '/manifest.webmanifest': ('manifest.webmanifest', 'application/manifest+json'), '/icon.svg': ('icon.svg','image/svg+xml')}
+            assets = {'/bees-dashboard.js': ('bees-dashboard.js', 'text/javascript; charset=utf-8'), '/bees-dashboard.css': ('bees-dashboard.css', 'text/css; charset=utf-8'), '/': ('index.html', 'text/html; charset=utf-8'), '/agenda.js': ('agenda.js', 'text/javascript; charset=utf-8'), '/app.js': ('app.js', 'text/javascript; charset=utf-8'), '/style.css': ('style.css', 'text/css; charset=utf-8'), '/manifest.webmanifest': ('manifest.webmanifest', 'application/manifest+json'), '/icon.svg': ('icon.svg','image/svg+xml')}
             if path in assets:
                 filename, mime = assets[path]
                 return self.send((ROOT/filename).read_bytes(), mime)
@@ -703,6 +704,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send({**records[0],'timings':json.loads(records[0]['timings'] or '{}'),'result':json.loads(actions[0]['result']) if actions else None})
             if path == '/api/recordings':
                 return self.send(rows("SELECT * FROM recordings WHERE mode IN ('protocol','training') OR transcript!='' AND status='done' ORDER BY created DESC,rowid DESC LIMIT 100"))
+            if path == '/api/bees/dashboard':
+                return self.send(bees_bridge.status(BEES_ROOT))
             if path == '/api/bees/local':
                 return self.send(local_bees())
             if path == '/api/bees':
@@ -757,6 +760,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def route_post(self, b):
         path = self.path
+        if path.startswith('/api/bees/desktop/'):
+            try:
+                return self.send(bees_bridge.action(BEES_ROOT,path.removeprefix('/api/bees/desktop/'),b))
+            except bees_bridge.BridgeError as error:
+                return self.send({'error':str(error)},code=409)
         if path == '/api/notes/delete':
             with connect() as c:
                 c.execute('UPDATE notes SET archived=1 WHERE id=?',(int(b['id']),))
@@ -1225,3 +1233,4 @@ def main():
 
 if __name__ == '__main__':
     main()
+
