@@ -50,3 +50,21 @@ Equity, Cash, Netto-P/L, Gebühren, Ausführungen und Positionen erscheinen als 
 Dateistand und letzte vollständige Analyse sind sichtbar. Gebühren werden nicht
 nochmals vom gespeicherten Nettoergebnis abgezogen. Die Anzeige aktualisiert alle
 30 Sekunden. Die Zustandsdatei liefert keine Bestätigung, dass der Watcher läuft.
+
+## Validierung am 15. Dezember 2026
+
+80 Python-Tests im integrierten Stand, JavaScript-Aufnahme-/Dauerbetrieb-Prüfungen, Android-Build,
+JVM-Unit-Tests und 19 Android-Laufzeittests auf API 35 bestanden. Vier neue
+Android-Tests prüfen stabile IDs, während des Abrufs eingegebene Änderungen,
+Löschungen und die Sicherung von Abgleichkonflikten.
+
+Die DOM-Integration mit temporärem Server und Testdaten prüft gemeinsame Listen,
+Abhaken, Modellanzeige und JEV-Tabelle. Ein visueller Browser-/Gerätetest und die
+reale Mikrofonqualität am Surface Book beziehungsweise Pixel stehen aus.
+
+Der synthetische Piper/Whisper-Sprach-Rundlauf besteht ebenfalls wieder. Seine
+Aufnahme wird jetzt ausdrücklich im Protokollmodus angelegt. Der Kalender-Test
+nutzt ein relativ zum Testtag liegendes Datum.
+
+Signatur-SHA256 der APK stimmt mit dem bisherigen 0.11-Build überein. Die
+Serveränderungen sind noch auf dem Nutzer-Laptop einzuspielen.
