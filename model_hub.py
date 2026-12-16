@@ -74,7 +74,7 @@ def cloud_generate(payload,key,model):
     body={'model':model,'messages':payload['messages'],'stream':False,'max_tokens':payload.get('options',{}).get('num_predict',500),
         'temperature':payload.get('options',{}).get('temperature',0.3),
         'provider':{'allow_fallbacks':False,'max_price':{'prompt':0,'completion':0}},'reasoning':{'enabled':False}}
-    if payload.get('format')=='json':body['response_format']={'type':'json_object'}
+    if payload.get('format')=='json' or isinstance(payload.get('format'),dict):body['response_format']={'type':'json_object'}
     result=request(OPENROUTER+'/chat/completions',body,key,90)
     choices=result.get('choices') or []
     if not choices or not choices[0].get('message',{}).get('content'):raise ValueError('Gratis-Modell lieferte keine Antwort. Anderes Gratis-Modell oder lokal wählen.')

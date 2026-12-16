@@ -56,6 +56,8 @@ ZURICH = ZoneInfo('Europe/Zurich')
 VERSION = '0.10.0'
 CATALOG_LOCK = threading.Lock()
 LAST_INFERENCE = {}
+ACTIVE_INFERENCE = {}
+ACTIVE_SPEECH = {}
 AUDIO_LOCK = threading.Lock()
 BEES_ROOT = Path(os.environ.get('JARVIS_BEES_DIR', str(Path.home()/'trading-experiment'))).resolve()
 
@@ -187,15 +189,35 @@ def cloud_key():
 
 def generate(path,payload=None,timeout=240,voice=False):
     cfg=settings()
-    if cfg['ai_mode']=='cloud' and (not voice or cfg['cloud_voice']):
-        key=cloud_key()
-        if not key:raise ValueError('Gratis-Cloud benötigt deinen OpenRouter-API-Schlüssel unter Einstellungen.')
-        result=model_hub.cloud_generate(payload,key,cfg['cloud_model'])
-        LAST_INFERENCE.update(provider='cloud',model=result.get('model',cfg['cloud_model']),time=now())
+    use_cloud=cfg['ai_mode']=='cloud' and (not voice or cfg['cloud_voice'])
+    provider='cloud' if use_cloud else 'local'
+    model=cfg['cloud_model'] if use_cloud else (payload or {}).get('model',cfg['model'])
+    ACTIVE_INFERENCE.update(provider=provider,model=model,time=now())
+    try:
+        if use_cloud:
+            key=cloud_key()
+            if not key:raise ValueError('Gratis-Cloud benötigt deinen OpenRouter-API-Schlüssel unter Einstellungen.')
+            result=model_hub.cloud_generate(payload,key,cfg['cloud_model'])
+        else:
+            result=ollama(path,payload,timeout)
+        LAST_INFERENCE.update(provider=provider,model=result.get('model',model),time=now())
         return result
-    result=ollama(path,payload,timeout)
-    LAST_INFERENCE.update(provider='local',model=result.get('model',payload.get('model',cfg['model']) if payload else cfg['model']),time=now())
-    return result
+    finally:
+        ACTIVE_INFERENCE.clear()
+
+
+def phone_status():
+    """Cheap heartbeat: no inference, cloud call, or Ollama health request."""
+    cfg=settings()
+    profile=active_speech_profile('silent')
+    phone_cloud=cfg['ai_mode']=='cloud' and cfg.get('cloud_voice',False)
+    return dict(version=VERSION, server_time=now(), csrf=CSRF,
+        configured=dict(provider='cloud' if phone_cloud else 'local',
+            model=cfg['cloud_model'] if phone_cloud else cfg['model']),
+        active=dict(ACTIVE_INFERENCE),last=dict(LAST_INFERENCE),
+        speech=dict(profile=profile,model=speech_model_path(ROOT,profile).name,
+            ready=stt_ready('silent'),active=dict(ACTIVE_SPEECH)),
+        busy=MODEL_LOCK.locked())
 
 
 def model_report():
@@ -544,7 +566,11 @@ def recording_worker():
                 learned=[word.strip() for item in rows("SELECT words FROM speech_samples WHERE own_voice=1 AND corrected!='' ORDER BY created DESC LIMIT 50") for word in item['words'].split(',')]
                 env = {**os.environ, 'HF_HUB_OFFLINE': '1', 'JARVIS_DENOISE':'1' if settings()['denoise'] and not rows('SELECT preprocessed FROM recordings WHERE id=?',(rid,))[0]['preprocessed'] else '0', 'JARVIS_GLOSSARY':speech_prompt(settings()['glossary'],learned)}
                 stt_start=time.monotonic()
-                result = subprocess.run(cmd, capture_output=True, text=True, timeout=900, env=env)
+                ACTIVE_SPEECH.update(profile=profile,model=speech_model_path(ROOT,profile).name,time=now())
+                try:
+                    result = subprocess.run(cmd, capture_output=True, text=True, timeout=900, env=env)
+                finally:
+                    ACTIVE_SPEECH.clear()
                 if result.returncode:
                     raise RuntimeError('Lokale Transkription fehlgeschlagen. Installation und Sprachmodell prüfen.')
                 stt_done=time.monotonic()
@@ -639,6 +665,8 @@ class Handler(BaseHTTPRequestHandler):
                     pocket_sync.prepare(c)
                     result=pocket_sync.exchange(c,[])
                 return self.send(result)
+            if path == '/api/phone/status':
+                return self.send(phone_status())
             if path == '/api/status':
                 return self.send(status())
             if path == '/api/models/catalog':
@@ -1125,19 +1153,19 @@ class Handler(BaseHTTPRequestHandler):
                 'app': {'type': 'string'},
                 'text': {'type': 'string'},
             }, 'required': ['action', 'app', 'text'], 'additionalProperties': False}
-            result = ollama('/api/chat', dict(model=settings()['model'], stream=False,
+            result = generate('/api/chat', dict(model=settings()['model'], stream=False,
                 think=False, format=schema, options={'num_ctx': 4096, 'num_predict': 180, 'temperature': 0},
                 messages=[
                     {'role': 'system', 'content':
-                     'Du bist Jarvis auf einem Schweizer Handy. Verstehe auch Dialekt. '
+                     'Du bist Jarvis auf einem Schweizer Handy. Verstehe Schweizerdeutsch, besonders Berndeutsch, auch uneinheitliche Schreibweisen. Uf/ufmache bedeutet öffnen, morn bedeutet morgen, poschte bedeutet einkaufen. Erfinde keine unklaren Namen, Daten oder Absichten. '
                      'Nur wenn der Wunsch klar eine passende App öffnen oder aufrufen will, '
                      'wähle open mit dem exakten App-Namen aus der Liste. '
                      'Bei mehreren ähnlich passenden Apps, Fragen, Verneinungen und fehlenden '
                      'Apps wähle answer und antworte kurz auf Deutsch. '
-                     'Behaupte nicht, Aktionen ausgeführt zu haben.'},
+                     'Behaupte nicht, Aktionen ausgeführt zu haben. Antworte ausschliesslich als JSON mit action (open oder answer), app und text.'},
                     {'role': 'user', 'content': json.dumps({
                         'wunsch': command, 'installierte_apps': apps}, ensure_ascii=False)},
-                ]), timeout=90)
+                ]), timeout=90, voice=True)
             try:
                 action = json.loads(result['message']['content'])
                 if not isinstance(action, dict):

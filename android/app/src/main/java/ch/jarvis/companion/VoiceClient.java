@@ -19,7 +19,7 @@ final class VoiceClient {
 
     static byte[] request(String base,String endpoint,JSONObject body,String token,int timeout) throws Exception {
         HttpURLConnection c=(HttpURLConnection)new URL(base+endpoint).openConnection();
-        c.setConnectTimeout(15000);c.setReadTimeout(timeout);c.setInstanceFollowRedirects(false);
+        c.setConnectTimeout(Math.min(15000,timeout));c.setReadTimeout(timeout);c.setInstanceFollowRedirects(false);
         try {
             if(body!=null){c.setRequestMethod("POST");c.setDoOutput(true);c.setRequestProperty("Content-Type","application/json");c.setRequestProperty("Origin",base);c.setRequestProperty("X-Jarvis-Token",token);try(OutputStream out=c.getOutputStream()){out.write(body.toString().getBytes(StandardCharsets.UTF_8));}}
             int status=c.getResponseCode();if(status<200||status>=300)throw new IOException("HTTP "+status);

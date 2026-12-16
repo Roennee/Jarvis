@@ -15,7 +15,7 @@ final class ListCommand {
         return s;
     }
     static ListCommand parse(String raw){
-        String s=raw.trim();Matcher m;
+        String s=SwissCommand.normalize(raw);Matcher m;
         m=Pattern.compile("(?iu)^(?:zeige |öffne |meine )?(einkaufsliste|einkauf|shopping|to[ -]?dos?|aufgaben(?:liste)?)$").matcher(s);
         if(m.matches())return new ListCommand(name(m.group(1)),"",true);
         m=Pattern.compile("(?iu)^(?:zeige|öffne) (?:die )?liste (.+)$").matcher(s);

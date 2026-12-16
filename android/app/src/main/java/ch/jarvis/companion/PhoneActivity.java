@@ -18,6 +18,8 @@ import org.json.*;
 /** A local-first home screen. No server or microphone is started at launch. */
 public class PhoneActivity extends Activity {
     private ChargingListen chargingMonitor;
+    private ConnectionBadge connectionBadge;
+    private boolean germanFallback;
     private LinearLayout page;
     private ImageView wallpaper;
     private static final int PICK_WALLPAPER=82;
@@ -51,6 +53,8 @@ public class PhoneActivity extends Activity {
         background.addView(scroll,new FrameLayout.LayoutParams(-1,-1));
         setContentView(background);
         TextView title=text("Jarvis",24,PAPER);title.setContentDescription("Jarvis. Lange drücken für Werkzeuge und Rückweg.");title.setOnLongClickListener(v->{tools();return true;});page.addView(title);
+        TextView connection=text("",12,MUTED);connection.setGravity(Gravity.CENTER);page.addView(connection);
+        connectionBadge=new ConnectionBadge(this,connection);
         clock=new TextClock(this);clock.setFormat24Hour("HH:mm");clock.setFormat12Hour("HH:mm");clock.setTextSize(64);clock.setTextColor(PAPER);page.addView(clock);
         TextClock date=new TextClock(this);date.setFormat24Hour("EEEE, d. MMMM");date.setFormat12Hour("EEEE, d. MMMM");date.setTextColor(MUTED);date.setTextSize(16);page.addView(date);
         page.setFocusableInTouchMode(true);
@@ -105,7 +109,7 @@ public class PhoneActivity extends Activity {
 
     private android.content.SharedPreferences prefs(){return getSharedPreferences("phone",0);}
     void submit(String raw){
-        String value=raw.trim();if(value.isEmpty())return;
+        String value=SwissCommand.normalize(raw);if(value.isEmpty())return;
         String low=value.toLowerCase(Locale.GERMAN);
         if(low.startsWith("notiz:")||low.startsWith("notiz ")||low.startsWith("merke dir ")){
             String body=value.substring(low.startsWith("merke dir ")?10:6).trim();
@@ -325,7 +329,7 @@ public class PhoneActivity extends Activity {
         updateOrb();
         new Thread(()->{
             try{
-                String token=VoiceClient.json(VoiceClient.request(base,"/api/status",null,"",10000)).getString("csrf");
+                String token=VoiceClient.json(VoiceClient.request(base,"/api/phone/status",null,"",5000)).getString("csrf");
                 JSONObject body=new JSONObject().put("text",command).put("apps",available);
                 JSONObject result=VoiceClient.json(VoiceClient.request(base,"/api/phone/interpret",body,token,95000));
                 runOnUiThread(()->{
@@ -362,13 +366,15 @@ public class PhoneActivity extends Activity {
     }
     private void updateOrb(){speak.show(listening,finalizing||busy,review);}
     private void resetVoice(){
+        if(connectionBadge!=null)connectionBadge.phoneSpeech("");
         SpeechRecognizer previous=speech;
         speech=null;
         listening=false;finalizing=false;sendSpeech=false;
         if(previous!=null)previous.destroy();
         updateOrb();
     }
-    private void listen(){
+    private void listen(){germanFallback=false;listenLocal();}
+    private void listenLocal(){
         if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){
             requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},81);return;
         }
@@ -386,6 +392,9 @@ public class PhoneActivity extends Activity {
                 public void onEndOfSpeech(){if(speech==session){listening=false;finalizing=true;updateOrb();}}
                 public void onError(int code){
                     if(speech!=session)return;
+                    if(!germanFallback&&(code==SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED||code==SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE)){
+                        resetVoice();germanFallback=true;listenLocal();return;
+                    }
                     resetVoice();
                     if(code==SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE){
                         reply.setText("Das deutsche Offline-Sprachpaket fehlt.");
@@ -406,10 +415,15 @@ public class PhoneActivity extends Activity {
                     input.setText(found.get(0));
                     if(send)sendInput();else{review=true;updateOrb();}
                 }
-                public void onPartialResults(Bundle b){}
+                public void onPartialResults(Bundle b){
+                    if(speech!=session)return;
+                    ArrayList<String> partial=b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+                    if(partial!=null&&!partial.isEmpty())input.setText(partial.get(0));
+                }
                 public void onEvent(int n,Bundle b){}
             });
-            reply.setText("");
+            reply.setText("Sprache · Handy offline / Android · "+(germanFallback?"Deutsch-Fallback":"Deutsch (Schweiz)"));
+            connectionBadge.phoneSpeech("Sprache aktiv · Handy offline / Android · "+(germanFallback?"de-DE":"de-CH"));
             listening=true;updateOrb();
             session.startListening(germanSpeechIntent());
         }catch(RuntimeException e){resetVoice();reply.setText("Lokales Mikrofon konnte nicht gestartet werden.");}
@@ -417,7 +431,8 @@ public class PhoneActivity extends Activity {
     private Intent germanSpeechIntent(){
         return new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            .putExtra(RecognizerIntent.EXTRA_LANGUAGE,"de-DE")
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE,germanFallback?"de-DE":"de-CH")
+            .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS,true)
             .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE,true);
     }
     private void downloadGerman(){
@@ -458,9 +473,9 @@ public class PhoneActivity extends Activity {
         super.onRequestPermissionsResult(code,permissions,results);
         if(code==81 && results.length>0 && results[0]==PackageManager.PERMISSION_GRANTED)listen();
     }
-    @Override protected void onResume(){super.onResume();chargingMonitor=new ChargingListen(this,true);chargingMonitor.open();foreground=true;syncHandler.removeCallbacks(syncTick);syncHandler.post(syncTick);}
+    @Override protected void onResume(){super.onResume();chargingMonitor=new ChargingListen(this,true);chargingMonitor.open();foreground=true;connectionBadge.start();syncHandler.removeCallbacks(syncTick);syncHandler.post(syncTick);}
     @Override protected void onPause(){if(chargingMonitor!=null){chargingMonitor.close();chargingMonitor=null;}
-        syncHandler.removeCallbacks(syncTick);foreground=false;requestGeneration++;busy=false;resetVoice();
+        connectionBadge.stop();syncHandler.removeCallbacks(syncTick);foreground=false;requestGeneration++;busy=false;resetVoice();
         super.onPause();
     }
     @Override public void onBackPressed(){
