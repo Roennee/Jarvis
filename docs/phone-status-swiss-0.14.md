@@ -49,3 +49,7 @@ bash update.sh
 
 Beim manuellen Betrieb vorher Strg+C und danach bash start.sh. Physischer Test
 auf Pixel 10 Pro mit Berndeutsch und wechselnder Tailscale-Verbindung steht aus.
+
+Signierte APKs erscheinen nach erfolgreichen Workspace-, Sprach- und Android-Buildchecks
+auch als versionierte GitHub-Releases. Vorhandene Release-Dateien werden nicht
+überschrieben. SHA256SUMS.txt wird mitgeliefert.

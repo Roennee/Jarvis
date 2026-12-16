@@ -95,3 +95,29 @@ jobs:
           name: jarvis-android
           path: android/app/build/outputs/apk/debug/app-debug.apk
           retention-days: 14
+  publish-phone:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [workspace, speech, android]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: jarvis-android
+          path: apk
+      - name: Publish versioned signed phone download
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(python3 -c "import re,pathlib; print(re.search(r\"versionName '([^']+)'\",pathlib.Path('android/app/build.gradle').read_text())[1])")
+          tag="phone-v$version"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release $tag already exists; keeping the original APK. Bump versionName for a new release." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          cp apk/app-debug.apk "apk/JarvisPhone-$version.apk"
+          cd apk
+          sha256sum "JarvisPhone-$version.apk" > SHA256SUMS.txt
+          gh release create "$tag" "JarvisPhone-$version.apk" SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Jarvis Phone $version" --notes 'Signed update using the existing Jarvis certificate. Install over the current app. Update the laptop with git pull --ff-only and bash update.sh. See docs for features and known limitations. Physical Pixel speech and charging tests remain pending.'
