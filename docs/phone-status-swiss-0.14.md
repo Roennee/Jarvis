@@ -14,7 +14,7 @@ Androids lokaler Sprachdienst nennt sein internes Modell nicht. Handy-Befehle
 sind Regeln, kein Handy-LLM. Audioaufnahme ist nicht dasselbe wie KI-Verarbeitung.
 
 Der neue /api/phone/status-Heartbeat fragt weder Ollama noch Cloud-Anbieter ab.
-Auch die Vorbereitung eines Phone-Befehls verwendet ihn statt des bisherigen
+Auch Sprach-Uploads, Listen-Synchronisation und die Vorbereitung eines Phone-Befehls verwenden ihn statt des bisherigen
 /api/status, das zwei Ollama-Abfragen ausführt. Das entfernt vermeidbare Wartezeit,
 ist aber noch kein gemessener Ende-zu-Ende-Latenzgewinn.
 

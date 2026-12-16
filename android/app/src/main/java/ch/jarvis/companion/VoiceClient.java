@@ -30,7 +30,7 @@ final class VoiceClient {
     static String upload(Context context,File file,String mode)throws Exception {
         String base=base(context);
         File receipt=new File(file.getPath()+".receipt");String rid;
-        JSONObject status=json(request(base,"/api/status",null,"",30000));
+        JSONObject status=json(request(base,"/api/phone/status?mode="+mode,null,"",5000));
         if(!status.optBoolean("transcription"))throw new IOException("Lokale Transkription fehlt auf Laptop");
         String token=status.getString("csrf");
         if(receipt.exists())rid=VoiceClient.readText(receipt.toPath());

@@ -39,7 +39,7 @@ final class PocketSync {
         for(String id:all){JSONObject local=before.optJSONObject(id),previous=known.optJSONObject(id);boolean deleted=local==null;
             if(previous!=null&&deleted==previous.optBoolean("deleted")&&(deleted||same(local,previous.optJSONObject("data"))))continue;
             changes.put(new JSONObject().put("id",id).put("base",previous==null?0:previous.getInt("rev")).put("deleted",deleted).put("data",deleted?previous.getJSONObject("data"):local));}
-        String token=VoiceClient.json(VoiceClient.request(base,"/api/status",null,"",10000)).getString("csrf");
+        String token=VoiceClient.json(VoiceClient.request(base,"/api/phone/status",null,"",5000)).getString("csrf");
         JSONObject response=VoiceClient.json(VoiceClient.request(base,"/api/pocket/sync",new JSONObject().put("changes",changes),token,20000));
         onMain(()->{applyResponse(p,before,known,response);return null;});
     }

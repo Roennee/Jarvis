@@ -17,6 +17,7 @@ import org.vosk.Recognizer;
 /** Explicit foreground sessions only. Wake audio stays in RAM on the phone. */
 public class ListeningService extends Service {
     public static volatile boolean autoActive=false;
+    public static volatile boolean wakeModelActive=false;
     private boolean chargingSession;
     private ChargingListen powerMonitor;
     public static volatile boolean active=false;
@@ -84,7 +85,7 @@ public class ListeningService extends Service {
         byte[] previous=new byte[0];boolean capturing=false;int voiced=0,silence=0;long triggered=0;
         final int sampleRate=16000;long deadline=SystemClock.elapsedRealtime()+duration;
         try{
-            if("assistant".equals(mode)&&WakeModel.ready(this)){model=new Model(WakeModel.directory(this).getAbsolutePath());recognizer=new Recognizer(model,sampleRate,"[\"hey jarvis\", \"hi jarvis\", \"[unk]\"]");}
+            if("assistant".equals(mode)&&WakeModel.ready(this)){model=new Model(WakeModel.directory(this).getAbsolutePath());recognizer=new Recognizer(model,sampleRate,"[\"hey jarvis\", \"hi jarvis\", \"[unk]\"]");wakeModelActive=true;}
             int size=Math.max(6400,AudioRecord.getMinBufferSize(sampleRate,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT));
             audio=new AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION,sampleRate,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT,size);
             microphone=audio;
@@ -127,7 +128,7 @@ public class ListeningService extends Service {
             if(capturing&&voiced>=400&&utterance.size()>0)enqueue(utterance.toByteArray());
         }catch(Exception e){if(running)status="Zuhören beendet: "+e.getMessage();}
         finally{
-            running=false;active=false;autoActive=false;
+            running=false;active=false;autoActive=false;wakeModelActive=false;
             if(effects!=null)effects.close();
             if(audio!=null){try{audio.stop();}catch(Exception ignored){}audio.release();}microphone=null;
             if(recognizer!=null)recognizer.close();if(model!=null)model.close();
@@ -215,13 +216,13 @@ public class ListeningService extends Service {
     }
     private void speak(String base,String reply)throws Exception{
         if(getSharedPreferences("voice",0).getBoolean("fastVoice",true)&&speakOnDevice(reply))return;
-        JSONObject status=VoiceClient.json(VoiceClient.request(base,"/api/status",null,"",30000));
+        JSONObject status=VoiceClient.json(VoiceClient.request(base,"/api/phone/status",null,"",5000));
         byte[] audio=VoiceClient.request(base,"/api/voice",new JSONObject().put("text",reply),status.getString("csrf"),120000);
         File file=File.createTempFile("reply-",".wav",getCacheDir());Files.write(file.toPath(),audio);
         MediaPlayer p=new MediaPlayer();player=p;
         try{p.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build());p.setDataSource(file.getAbsolutePath());p.prepare();if(running){p.start();while(running&&p.isPlaying())Thread.sleep(100);}}
         finally{p.release();player=null;file.delete();}
     }
-    private void stopSession(){feedback.finish();feedbackHandler.removeCallbacksAndMessages(null);running=false;active=false;autoActive=false;if(player!=null){try{player.stop();}catch(Exception ignored){}}if(capture==null){stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();}status="Zuhören ausgeschaltet";}
-    @Override public void onDestroy(){if(powerMonitor!=null)powerMonitor.close();feedback.finish();feedbackHandler.removeCallbacksAndMessages(null);running=false;active=false;autoActive=false;uploads.shutdown();if(cueVoice!=null){cueVoice.stop();cueVoice.shutdown();}if(wake!=null&&wake.isHeld())wake.release();super.onDestroy();}
+    private void stopSession(){feedback.finish();feedbackHandler.removeCallbacksAndMessages(null);running=false;active=false;autoActive=false;wakeModelActive=false;if(player!=null){try{player.stop();}catch(Exception ignored){}}if(capture==null){stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();}status="Zuhören ausgeschaltet";}
+    @Override public void onDestroy(){if(powerMonitor!=null)powerMonitor.close();feedback.finish();feedbackHandler.removeCallbacksAndMessages(null);running=false;active=false;autoActive=false;wakeModelActive=false;uploads.shutdown();if(cueVoice!=null){cueVoice.stop();cueVoice.shutdown();}if(wake!=null&&wake.isHeld())wake.release();super.onDestroy();}
 }

@@ -206,17 +206,17 @@ def generate(path,payload=None,timeout=240,voice=False):
         ACTIVE_INFERENCE.clear()
 
 
-def phone_status():
+def phone_status(mode='silent'):
     """Cheap heartbeat: no inference, cloud call, or Ollama health request."""
     cfg=settings()
-    profile=active_speech_profile('silent')
+    profile=active_speech_profile(mode)
     phone_cloud=cfg['ai_mode']=='cloud' and cfg.get('cloud_voice',False)
-    return dict(version=VERSION, server_time=now(), csrf=CSRF,
+    return dict(version=VERSION, server_time=now(), csrf=CSRF, transcription=stt_ready(mode),
         configured=dict(provider='cloud' if phone_cloud else 'local',
             model=cfg['cloud_model'] if phone_cloud else cfg['model']),
         active=dict(ACTIVE_INFERENCE),last=dict(LAST_INFERENCE),
-        speech=dict(profile=profile,model=speech_model_path(ROOT,profile).name,
-            ready=stt_ready('silent'),active=dict(ACTIVE_SPEECH)),
+        speech=dict(profile=profile,model=str(speech_model_path(ROOT,profile).relative_to(ROOT/'models')),
+            ready=stt_ready(mode),active=dict(ACTIVE_SPEECH)),
         busy=MODEL_LOCK.locked())
 
 
@@ -566,7 +566,7 @@ def recording_worker():
                 learned=[word.strip() for item in rows("SELECT words FROM speech_samples WHERE own_voice=1 AND corrected!='' ORDER BY created DESC LIMIT 50") for word in item['words'].split(',')]
                 env = {**os.environ, 'HF_HUB_OFFLINE': '1', 'JARVIS_DENOISE':'1' if settings()['denoise'] and not rows('SELECT preprocessed FROM recordings WHERE id=?',(rid,))[0]['preprocessed'] else '0', 'JARVIS_GLOSSARY':speech_prompt(settings()['glossary'],learned)}
                 stt_start=time.monotonic()
-                ACTIVE_SPEECH.update(profile=profile,model=speech_model_path(ROOT,profile).name,time=now())
+                ACTIVE_SPEECH.update(profile=profile,model=str(speech_model_path(ROOT,profile).relative_to(ROOT/'models')),time=now())
                 try:
                     result = subprocess.run(cmd, capture_output=True, text=True, timeout=900, env=env)
                 finally:
@@ -666,7 +666,9 @@ class Handler(BaseHTTPRequestHandler):
                     result=pocket_sync.exchange(c,[])
                 return self.send(result)
             if path == '/api/phone/status':
-                return self.send(phone_status())
+                mode=q.get('mode',['silent'])[0]
+                if mode not in ('silent','assistant','protocol','training'):raise ValueError('Unbekannter Sprachmodus')
+                return self.send(phone_status(mode))
             if path == '/api/status':
                 return self.send(status())
             if path == '/api/models/catalog':
