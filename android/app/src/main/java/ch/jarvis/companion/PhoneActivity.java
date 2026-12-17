@@ -187,9 +187,9 @@ public class PhoneActivity extends Activity {
     private void launchApp(ResolveInfo app){launch(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setComponent(new ComponentName(app.activityInfo.packageName,app.activityInfo.name)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED));}
     private void launch(Intent intent){try{startActivity(intent);}catch(RuntimeException e){reply.setText("Diese Funktion ist auf dem Gerät nicht verfügbar.");}}
     private void tools(){
-        new AlertDialog.Builder(this).setTitle("Jarvis").setItems(new String[]{"Notizen & Listen",ListeningService.active?"Zuhören stoppen":"Still zuhören","Vorschläge","Einstellungen"},(d,w)->{
+        new AlertDialog.Builder(this).setTitle("Jarvis").setItems(new String[]{"Notizen & Listen",ListeningService.active?"Zuhören stoppen":"Still zuhören","Termine & Aufgaben","Einstellungen","JEV-Experiment"},(d,w)->{
             switch(w){case 0:collections();break;case 1:if(ListeningService.active)ChargingListen.stop(this);else launch(new Intent(this,VoiceSettingsActivity.class).putExtra("listen_mode","silent"));break;
-            case 2:launch(new Intent(this,MainActivity.class).putExtra("agenda_view","overview"));break;case 3:phoneSettings();break;}
+            case 2:launch(new Intent(this,MainActivity.class).putExtra("agenda_view","overview"));break;case 3:phoneSettings();break;case 4:launch(new Intent(this,MainActivity.class).putExtra("agenda_view","invest"));break;}
         }).setNegativeButton("Schliessen",null).show();
     }
     private void phoneSettings(){

@@ -13,19 +13,17 @@ final class ConnectionBadge {
     private boolean running, pending;
     private int generation;
     private String summary="Laptop · Verbindung wird geprüft …",details="";
-    private long checked;
     private String phoneSpeech="";
     void phoneSpeech(String value){phoneSpeech=value;render();}
     private final Runnable tick=new Runnable(){public void run(){render();check();if(running)handler.postDelayed(this,5000);}};
     ConnectionBadge(Activity owner,TextView view){this.owner=owner;this.view=view;
         view.setOnClickListener(v->new AlertDialog.Builder(owner).setTitle("Verbindung & Modelle").setMessage(details.isEmpty()?summary:details).setPositiveButton("OK",null).show());}
-    void start(){running=true;generation++;checked=0;summary="Laptop · Verbindung wird geprüft …";handler.removeCallbacks(tick);handler.post(tick);}
+    void start(){running=true;generation++;summary="Laptop · Verbindung wird geprüft …";handler.removeCallbacks(tick);handler.post(tick);}
     void stop(){running=false;generation++;handler.removeCallbacks(tick);}
     void render(){
         String local=!phoneSpeech.isEmpty()?phoneSpeech:ListeningService.wakeModelActive?"Wake-Word aktiv · Handy lokal / "+WakeModel.NAME:ListeningService.active?"Sprache · lokale Aufnahme, Verarbeitung auf Laptop":
             "Handy · Offline-Befehle; kein lokales Sprachmodell aktiv";
-        String age=checked==0?"":" · vor "+Math.max(0,(SystemClock.elapsedRealtime()-checked)/1000)+" s geprüft";
-        view.setText(summary+age+"\n"+local);
+        view.setText(summary+"\n"+local);
     }
     private void check(){
         if(pending)return;
@@ -50,7 +48,7 @@ final class ConnectionBadge {
                     "\n\nVerbunden bedeutet: Der Jarvis-Dienst antwortet. Ob Ollama oder ein Cloud-Anbieter die nächste Anfrage ausführen kann, steht erst nach deren Antwort fest.";
             }catch(Exception e){next="Laptop · nicht erreichbar / offline";info="Keine bestätigte Verbindung. Offline-Befehle und lokale Listen bleiben verfügbar. Tailscale, Laptop und Jarvis-Dienst prüfen. Bei älterem Server zuerst git pull --ff-only und bash update.sh ausführen.\n\nKein Handy-LLM in Jarvis eingebunden. Eine eingestellte Cloud-KI wird ebenfalls über den Laptop erreicht.";}
             final String result=next,description=info;
-            owner.runOnUiThread(()->{pending=false;if(!running||request!=generation)return;summary=result;details=description;checked=SystemClock.elapsedRealtime();render();});
+            owner.runOnUiThread(()->{pending=false;if(!running||request!=generation)return;summary=result;details=description;render();});
         },"jarvis-heartbeat").start();
     }
     private static String label(JSONObject model){return ("cloud".equals(model.optString("provider"))?"Online":"Laptop lokal")+" · "+model.optString("model","unbekannt");}
