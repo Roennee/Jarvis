@@ -70,7 +70,7 @@ public class ListeningService extends Service {
                         public void onStop(String id,boolean interrupted){CountDownLatch wait=utterances.remove(id);if(wait!=null)wait.countDown();}
                     });
                     java.util.Set<android.speech.tts.Voice> voices=cueVoice.getVoices();
-                    if(voices!=null)for(android.speech.tts.Voice v:voices)if("de".equals(v.getLocale().getLanguage())&&!v.isNetworkConnectionRequired()){cueVoice.setVoice(v);cueReady=true;break;}
+                    if(voices!=null)for(android.speech.tts.Voice v:voices)if("de".equals(v.getLocale().getLanguage())&&!v.isNetworkConnectionRequired()){cueVoice.setVoice(v);cueVoice.setPitch(0.85f);cueVoice.setSpeechRate(0.92f);cueReady=true;break;}
                 }
             });
             long minutes=Math.max(1,Math.min(480,intent.getIntExtra("minutes",30)));
@@ -215,7 +215,7 @@ public class ListeningService extends Service {
         utterances.remove(id);cueVoice.stop();return true;
     }
     private void speak(String base,String reply)throws Exception{
-        if(getSharedPreferences("voice",0).getBoolean("fastVoice",true)&&speakOnDevice(reply))return;
+        if(getSharedPreferences("voice",0).getBoolean("fastVoice",false)&&speakOnDevice(reply))return;
         JSONObject status=VoiceClient.json(VoiceClient.request(base,"/api/phone/status",null,"",5000));
         byte[] audio=VoiceClient.request(base,"/api/voice",new JSONObject().put("text",reply),status.getString("csrf"),120000);
         File file=File.createTempFile("reply-",".wav",getCacheDir());Files.write(file.toPath(),audio);
