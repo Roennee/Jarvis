@@ -3,6 +3,7 @@
 No imports from the trading project, account calls, AI tools, or persisted keys.
 """
 import json
+import bees_review_status
 import os
 from pathlib import Path
 import re
@@ -59,7 +60,7 @@ def request(root,path,body=None):
     return data
 
 def status(root):
-    try:return {**request(root,'status'),'connected':True}
+    try:return {**request(root,'status'),'connected':True,'review_details':bees_review_status.summaries(root)}
     except (OSError,ValueError,TypeError):
         return {'connected':False,'message':'Bees-Dienst ist nicht verbunden. Gespeicherte Werte bleiben unten sichtbar.'}
 

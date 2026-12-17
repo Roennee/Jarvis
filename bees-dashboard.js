@@ -41,6 +41,20 @@ window.JarvisBees=(()=>{
   $('beesCards').replaceChildren(...(d.bees||[]).map(b=>{
    const card=node('article','','bees-card');card.append(node('h3',b.name),node('strong',money(b.equity)),node('p',signed(b.net)+' seit Start',Number(b.net)<0?'bees-negative':'bees-positive'),node('p','Cash '+money(b.cash)+' · '+b.orders+' Orders'),node('p',b.assets.length?b.assets.join(' · '):'Cash'));
    card.append(node('small',b.stopped?'Risikolimit erreicht · Bee gestoppt':(reviewLabels[b.review]||b.review||'Periodischer Pilot')+' · '+(b.strategy||'Parrondo')));
+   const review=d.review_details?.bees?.[b.name];
+   if(review){
+    const detail=node('details','','bees-review');detail.append(node('summary',b.review==='review_failed_current_preserved'?review.message:'Strategieprüfung · Details'));
+    detail.append(node('p',review.message));
+    if(review.time)detail.append(node('small','Bericht: '+date(review.time)));
+    if(review.saved_status&&review.saved_status!==b.review)detail.append(node('p','Status wurde aktualisiert. Anzeige erneut laden.'));
+    if(review.model)detail.append(node('p','Analyst: '+review.model+(review.timeout_seconds?' · Zeitlimit '+review.timeout_seconds+' s':'')));
+    for(const attempt of review.attempts||[])detail.append(node('p',(attempt.provider==='Strategy analyst'?'Analyst':'Jev')+': '+(attempt.http?'HTTP '+attempt.http:attempt.network_kind==='timeout'?'Zeitlimit erreicht':attempt.network_error?'Verbindung fehlgeschlagen':'keine HTTP-Angabe')));
+    if(review.validation)detail.append(node('p','Ausgabeprüfung: '+review.validation));
+    if(review.alternative_offered!==undefined)detail.append(node('p','Andere Strategie vorgeschlagen: '+(review.alternative_offered?'ja':'nein')));
+    if(review.retry_not_before_unix)detail.append(node('p','Nächster Versuch frühestens: '+date(new Date(review.retry_not_before_unix*1000))+' · bei laufendem Watcher und erfolgreicher Kontoprüfung.'));
+    if(review.reservations_24h!==undefined)detail.append(node('small','Reservierte Prüfungen im letzten Tag: '+review.reservations_24h+'/3'));
+    card.append(detail);
+   }
    if(b.trial){card.append(node('p',trialLabels[b.trial.status]||'Lernversuch dokumentiert','bees-caption'));if(b.trial.latest?.net_change_eur!==undefined)card.append(node('p','Seit Messbeginn '+signed(b.trial.latest.net_change_eur)+' · beobachtet, kein Gewinnnachweis','bees-caption'))}
    return card;
   }));

@@ -11,7 +11,9 @@ class Element{
  vm.createContext(ctx);vm.runInContext(fs.readFileSync('bees-dashboard.js','utf8'),ctx);
  const ui=ctx.window.JarvisBees;
  ui.init({api:async(path,body)=>{calls.push({path,body});if(body===undefined)return state;if(path.endsWith('/start'))state.process_running=true;if(path.endsWith('/stop'))state.process_running=false;return {ok:true}},toast:(...m)=>messages.push(m)});
+ state.review_details={bees:{trend:{message:'Zeitlimit beim Analysten erreicht',model:'gemini-3.8-flash',timeout_seconds:180,attempts:[{provider:'Strategy analyst',network_error:true,network_kind:'timeout'}],retry_not_before_unix:1800000000,reservations_24h:3}}};
  assert.equal(calls.length,0);await ui.refresh();assert.equal(calls.length,1);assert.equal(calls[0].body,undefined);
+ assert(get('beesCards').children[0].children.some(e=>e.children.some(c=>c.textContent==='Zeitlimit beim Analysten erreicht')));
  assert.equal(get('beesStart').disabled,false);state.pending=true;await ui.refresh();assert.equal(get('beesStart').disabled,true);assert(buttons.every(b=>b.disabled));state.pending=false;
  await get('beesStart').onclick();assert.equal(calls.find(c=>c.body).path,'/api/bees/desktop/start');
  await get('beesStop').onclick();assert(calls.some(c=>c.path.endsWith('/stop')));
