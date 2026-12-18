@@ -3,6 +3,7 @@
 No imports from the trading project, account calls, AI tools, or persisted keys.
 """
 import json
+import bees_controls
 import bees_review_status
 import os
 from pathlib import Path
@@ -14,7 +15,7 @@ import threading
 import urllib.error
 import urllib.request
 
-ACTIONS=frozenset(('start','stop','fees','check','rewards','credentials','service-start'))
+ACTIONS=frozenset(('start','stop','fees','check','rewards','credentials','service-start','restart'))
 LOCK=threading.Lock()
 CHILD=None
 
@@ -60,7 +61,7 @@ def request(root,path,body=None):
     return data
 
 def status(root):
-    try:return {**request(root,'status'),'connected':True,'review_details':bees_review_status.summaries(root)}
+    try:return {**request(root,'status'),'connected':True,'review_details':bees_review_status.summaries(root),'control':bees_controls.view(root)}
     except (OSError,ValueError,TypeError):
         return {'connected':False,'message':'Bees-Dienst ist nicht verbunden. Gespeicherte Werte bleiben unten sichtbar.'}
 
@@ -68,6 +69,19 @@ def action(root,name,body):
     global CHILD
     if name not in ACTIONS:raise BridgeError('Unbekannte Bees-Aktion.')
     if not isinstance(body,dict):raise BridgeError('JSON-Objekt erforderlich.')
+    if name=='restart':
+        try:return bees_controls.begin(root,body,request)
+        except bees_controls.ControlError as error:raise BridgeError(str(error)) from None
+        except (OSError,TypeError):raise BridgeError('Neustart nicht angefordert. Laufstatus prüfen.') from None
+    with bees_controls.LOCK:
+        if name=='stop':bees_controls.cancel(root)
+        elif bees_controls.busy(root):raise BridgeError('Neustart läuft bereits. Mit Stopp kann er abgebrochen werden.')
+        result=_action(root,name,body)
+        if name=='start':bees_controls.clear(root)
+        return result
+
+def _action(root,name,body):
+    global CHILD
     if name!='service-start':
         try:return request(root,name,body)
         except (OSError,TypeError):raise BridgeError('Bees-Dienst nicht erreichbar. Status neu laden.') from None

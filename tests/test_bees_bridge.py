@@ -55,6 +55,14 @@ class BridgeTests(unittest.TestCase):
     def test_existing_service_is_reused(self):
         with patch.object(bridge.subprocess,'Popen') as process:bridge.action(self.root,'service-start',{})
         process.assert_not_called()
+    def test_restart_and_stop_are_explicit_coordinator_actions(self):
+        with patch.object(bridge.bees_controls,'begin',return_value={'ok':True}) as begin:
+            self.assertTrue(bridge.action(self.root,'restart',{'auto_rewards':True})['ok'])
+            begin.assert_called_once_with(self.root,{'auto_rewards':True},bridge.request)
+        with patch.object(bridge.bees_controls,'cancel') as cancel:
+            bridge.action(self.root,'stop',{})
+            cancel.assert_called_once_with(self.root)
+
     def test_ui_uses_csrf_api_without_secret_storage(self):
         root=Path(__file__).resolve().parents[1]
         js=(root/'bees-dashboard.js').read_text();html=(root/'index.html').read_text()

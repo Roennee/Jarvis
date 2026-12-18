@@ -22,18 +22,22 @@ window.JarvisBees=(()=>{
   latest=d;
   const connected=d.connected,active=d.process_running,external=d.external_runner;
   $('beesConnect').hidden=!!connected;
+  $('beesRestart').hidden=!connected;
+  $('beesRestart').disabled=busy||!!d.control?.active||!!d.pending||!!d.state_error||!d.credentials?.kraken_saved||!!external||(active&&d.process_kind!=='watch');
   $('beesStart').hidden=!connected||!!active||!!external;
-  $('beesStop').hidden=!connected||!active||d.process_kind!=='watch';
-  $('beesStart').disabled=busy||!!d.pending||!!d.state_error||!d.credentials?.kraken_saved;
-  $('beesStop').disabled=busy||!!d.stopping;
+  $('beesStop').hidden=!connected||(!d.control?.active&&(!active||d.process_kind!=='watch'));
+  $('beesStart').disabled=busy||!!d.control?.active||!!d.pending||!!d.state_error||!d.credentials?.kraken_saved;
+  $('beesStop').disabled=busy||(!d.control?.active&&!!d.stopping);
   $('beesConnect').disabled=busy;
   const state=d.runtime||{};
   let label=!connected?d.message:d.state_error?d.state_error:d.pending?'Gesperrt · ungeklärte Order':d.group_stopped?'Gruppen-Risikolimit erreicht':external?'Bisheriger Terminal-Lauf aktiv · dort einmal Ctrl+C':active?(d.stopping?'Wird gestoppt …':d.process_kind==='watch'?'LIVE läuft · echtes Geld':'Kontoprüfung läuft …'):'Handel gestoppt';
   if(active&&state.phase==='public_data_paused')label='Marktdaten pausiert · Bewertung und Risikoausstiege derzeit nicht möglich';
   if(active&&state.phase==='reconciling_rewards')label='Prämien werden mit Kontobelegen geprüft …';
   if(connected&&!active&&!external&&state.phase==='halted')label='Angehalten · '+(state.message||'Kontohinweis prüfen');
+  if(d.control?.active)label=d.control.message;
+  else if(d.control?.phase==='failed'&&!active)label=d.control.message;
   $('beesStatus').textContent=label;$('beesStatus').classList.toggle('bees-warning',!!d.pending||state.phase==='halted');
-  document.querySelectorAll('[data-bees-action]').forEach(b=>b.disabled=busy||!connected||active||external||!!d.pending||!d.credentials?.kraken_saved);
+  document.querySelectorAll('[data-bees-action]').forEach(b=>b.disabled=busy||!!d.control?.active||!connected||active||external||!!d.pending||!d.credentials?.kraken_saved);
   if(!connected){$('beesSummary').replaceChildren();$('beesCards').replaceChildren();$('beesChart').replaceChildren();$('beesTimestamp').textContent='Die Anzeige unten bleibt eine gespeicherte Momentaufnahme.';return}
   if(d.state_error)return;
   $('beesSummary').replaceChildren(metric('PORTFOLIO',money(d.equity)),metric('NETTO SEIT START',signed(d.net)),metric('CASH',money(d.cash)),metric('BEZAHLTE GEBÜHREN',money(d.fees)));
@@ -63,7 +67,7 @@ window.JarvisBees=(()=>{
   $('beesTimestamp').textContent='Bewertungsstand: '+date(d.last_mark)+' · Letzte Analyse: '+date(d.last_analysis)+'. '+fee+'. Gebühren sind im Netto enthalten; persönliche Bestände und KI-Kosten sind ausgeschlossen.';
   if(d.credentials?.backend)$('beesCredentials').elements.backend.value=d.credentials.backend;
  }
- async function refresh(){if(polling)return;polling=true;try{render(await api('/api/bees/dashboard'))}finally{polling=false}}
+ async function refresh(){if(polling)return;polling=true;try{render(await api('/api/bees/dashboard'))}catch(error){$('beesStatus').textContent='PC/Bees-Dienst nicht erreichbar · Laufstatus unbekannt.';$('beesStatus').classList.toggle('bees-warning',true);for(const id of ['beesStart','beesStop','beesRestart','beesConnect'])$(id).disabled=true;document.querySelectorAll('[data-bees-action]').forEach(b=>b.disabled=true);throw error}finally{polling=false}}
  async function action(name,body={}){
   if(busy)return;busy=true;if(latest)render(latest);
   try{await api('/api/bees/desktop/'+name,body);toast(name==='service-start'?'Bees-Dienst startet. Handel bleibt gestoppt.':'Aktion angefordert.');await refresh()}
@@ -74,6 +78,7 @@ window.JarvisBees=(()=>{
   $('beesConnect').onclick=()=>action('service-start');
   $('beesStart').onclick=()=>action('start',{auto_fees:$('beesAutoFees').checked,auto_rewards:$('beesAutoRewards').checked});
   $('beesStop').onclick=()=>action('stop');
+  $('beesRestart').onclick=()=>action('restart',{auto_fees:$('beesAutoFees').checked,auto_rewards:$('beesAutoRewards').checked});
   $('beesSettings').onclick=()=>{$('beesAccess').open=!$('beesAccess').open};
   document.querySelectorAll('[data-bees-action]').forEach(b=>b.onclick=()=>action(b.dataset.beesAction));
   $('beesCredentials').onsubmit=async event=>{
