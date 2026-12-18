@@ -76,6 +76,9 @@ def project(row):
     detail=row.get('validation_diagnostic')
     if isinstance(detail,dict) and detail.get('code') in VALIDATIONS:summary['validation']=detail['code']
     if type(row.get('distinct_change_offered')) is bool:summary['alternative_offered']=row['distinct_change_offered']
+    selection=row.get('analyst_selection',{})
+    if isinstance(selection,dict) and selection.get('reason') in ('previously_validated_after_transient_failure','no_verified_alternative','fallback_disabled','history_unavailable'):
+        summary['analyst_selection']=selection['reason']
     timeout=row.get('analyst_socket_timeout_seconds')
     if type(timeout) is int and 1<=timeout<=180:summary['timeout_seconds']=timeout
     return summary

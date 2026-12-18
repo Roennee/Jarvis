@@ -43,7 +43,7 @@ window.JarvisBees=(()=>{
   $('beesSummary').replaceChildren(metric('PORTFOLIO',money(d.equity)),metric('NETTO SEIT START',signed(d.net)),metric('CASH',money(d.cash)),metric('BEZAHLTE GEBÜHREN',money(d.fees)));
   chart(d.days);
   $('beesCards').replaceChildren(...(d.bees||[]).map(b=>{
-   const card=node('article','','bees-card');card.append(node('h3',b.name),node('strong',money(b.equity)),node('p',signed(b.net)+' seit Start',Number(b.net)<0?'bees-negative':'bees-positive'),node('p','Cash '+money(b.cash)+' · '+b.orders+' Orders'),node('p',b.assets.length?b.assets.join(' · '):'Cash'));
+   const card=node('article','','bees-card');card.append(node('h3',b.name),node('strong',money(b.equity)),node('p',signed(b.net)+' seit Experimentstart',Number(b.net)<0?'bees-negative':'bees-positive'),node('p','Cash '+money(b.cash)+' · '+b.orders+' Orders'),node('p',b.assets.length?b.assets.join(' · '):'Cash'));
    card.append(node('small',b.stopped?'Risikolimit erreicht · Bee gestoppt':(reviewLabels[b.review]||b.review||'Periodischer Pilot')+' · '+(b.strategy||'Parrondo')));
    const review=d.review_details?.bees?.[b.name];
    if(review){
@@ -52,6 +52,8 @@ window.JarvisBees=(()=>{
     if(review.time)detail.append(node('small','Bericht: '+date(review.time)));
     if(review.saved_status&&review.saved_status!==b.review)detail.append(node('p','Status wurde aktualisiert. Anzeige erneut laden.'));
     if(review.model)detail.append(node('p','Analyst: '+review.model+(review.timeout_seconds?' · Zeitlimit '+review.timeout_seconds+' s':'')));
+    if(review.analyst_selection==='previously_validated_after_transient_failure')detail.append(node('p','Ausweichmodell: für diese Bee zuvor vollständig geprüft.'));
+    if(review.analyst_selection==='no_verified_alternative')detail.append(node('p','Kein zuvor vollständig geprüftes Ausweichmodell gespeichert.'));
     for(const attempt of review.attempts||[])detail.append(node('p',(attempt.provider==='Strategy analyst'?'Analyst':'Jev')+': '+(attempt.http?'HTTP '+attempt.http:attempt.network_kind==='timeout'?'Zeitlimit erreicht':attempt.network_error?'Verbindung fehlgeschlagen':'keine HTTP-Angabe')));
     if(review.validation)detail.append(node('p','Ausgabeprüfung: '+review.validation));
     if(review.alternative_offered!==undefined)detail.append(node('p','Andere Strategie vorgeschlagen: '+(review.alternative_offered?'ja':'nein')));
@@ -59,7 +61,15 @@ window.JarvisBees=(()=>{
     if(review.reservations_24h!==undefined)detail.append(node('small','Reservierte Prüfungen im letzten Tag: '+review.reservations_24h+'/3'));
     card.append(detail);
    }
-   if(b.trial){card.append(node('p',trialLabels[b.trial.status]||'Lernversuch dokumentiert','bees-caption'));if(b.trial.latest?.net_change_eur!==undefined)card.append(node('p','Seit Messbeginn '+signed(b.trial.latest.net_change_eur)+' · beobachtet, kein Gewinnnachweis','bees-caption'))}
+   if(b.trial){
+    card.append(node('p',trialLabels[b.trial.status]||'Lernversuch dokumentiert','bees-caption'));
+    if(b.trial.latest?.net_change_eur!==undefined){
+     const start=b.trial.measurement_start_unix;
+     const beginning=typeof start==='number'&&Number.isFinite(start)?' ab '+date(new Date(start*1000)):' (Beginn nicht gespeichert)';
+     card.append(node('p','Veränderung im Beobachtungszeitraum'+beginning+': '+signed(b.trial.latest.net_change_eur),'bees-caption'));
+     card.append(node('small','Teilzeitraum des Experiments. Das Gesamtergebnis seit Experimentstart steht oben; ältere Verluste bleiben enthalten.'));
+    }
+   }
    return card;
   }));
   $('beesMessages').textContent=(d.messages||[]).join('\n')||state.message||'Noch keine Meldungen dieses Dienstes.';
