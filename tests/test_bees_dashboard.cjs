@@ -13,7 +13,9 @@ class Element{
  ui.init({api:async(path,body)=>{if(unreachable)throw Error('offline');calls.push({path,body});if(body===undefined)return state;if(path.endsWith('/start'))state.process_running=true;if(path.endsWith('/stop'))state.process_running=false;return {ok:true}},toast:(...m)=>messages.push(m)});
  state.bees[0].trial={status:'observed_mixed',measurement_start_unix:1796282160,latest:{net_change_eur:'-2.37'}};
  state.review_details={bees:{trend:{message:'Zeitlimit beim Analysten erreicht',model:'gemini-3.8-flash',timeout_seconds:180,attempts:[{provider:'Strategy analyst',network_error:true,network_kind:'timeout'}],retry_not_before_unix:1800000000,reservations_24h:3}}};
+ state.bees[0].entry_filter='rebound_confirmed';
  assert.equal(calls.length,0);await ui.refresh();assert.equal(calls.length,1);assert.equal(calls[0].body,undefined);
+ assert(get('beesCards').children[0].children.some(e=>e.textContent==='Einstiegsfilter: Bestätigter Rebound'));
  assert(get('beesCards').children[0].children.some(e=>e.children.some(c=>c.textContent==='Zeitlimit beim Analysten erreicht')));
  assert(get('beesCards').children[0].children.some(e=>e.textContent.includes('Veränderung im Beobachtungszeitraum ab ')));
  assert(get('beesCards').children[0].children.some(e=>e.textContent.includes('seit Experimentstart')));

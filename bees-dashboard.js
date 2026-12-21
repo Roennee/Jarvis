@@ -45,6 +45,8 @@ window.JarvisBees=(()=>{
   $('beesCards').replaceChildren(...(d.bees||[]).map(b=>{
    const card=node('article','','bees-card');card.append(node('h3',b.name),node('strong',money(b.equity)),node('p',signed(b.net)+' seit Experimentstart',Number(b.net)<0?'bees-negative':'bees-positive'),node('p','Cash '+money(b.cash)+' · '+b.orders+' Orders'),node('p',b.assets.length?b.assets.join(' · '):'Cash'));
    card.append(node('small',b.stopped?'Risikolimit erreicht · Bee gestoppt':(reviewLabels[b.review]||b.review||'Periodischer Pilot')+' · '+(b.strategy||'Parrondo')));
+   const entryFilters={standard:'Standard',trend_confirmed:'Bestätigter Trend',rebound_confirmed:'Bestätigter Rebound'};
+   if(entryFilters[b.entry_filter])card.append(node('p','Einstiegsfilter: '+entryFilters[b.entry_filter]));
    const review=d.review_details?.bees?.[b.name];
    if(review){
     const detail=node('details','','bees-review');detail.append(node('summary',b.review==='review_failed_current_preserved'?review.message:'Strategieprüfung · Details'));
