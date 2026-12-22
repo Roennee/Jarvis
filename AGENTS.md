@@ -1,0 +1,2 @@
+# Jarvis engineering pilot
+Read README, docs/phone-status-swiss-0.14.md and existing CI. Use pinned skills in .agents/skills explicitly. Preserve local/cloud consent, confirmation, calendar and JEV explicit controls. No deployment, service restart, signing, live requests or production changes. Use temporary SQLite, fake providers and synthetic audio. Run existing offline Python and Node tests after inspecting them. Report red/green evidence and separate Standards/Spec reviews. No claim of physical Pixel or Surface tests without evidence.
